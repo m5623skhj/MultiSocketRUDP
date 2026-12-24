@@ -45,6 +45,32 @@ def make_result(commit: str, loss_rate: float, p95: float, p99: float) -> dict:
 
 
 class UpdateRttHistoryTests(unittest.TestCase):
+    def test_pr_compares_both_scenarios_with_same_job_base(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def save(sha, loss, p95, p99):
+                path = root / f"{sha}-{loss}.json"
+                path.write_text(json.dumps(make_result(sha, loss, p95, p99)), encoding="utf-8")
+                return path
+
+            base = [save("base", 0.1, 20, 40), save("base", 0, 0.1, 0.2)]
+            head = [save("head", 0, 0.08, 0.3), save("head", 0.1, 25, 30)]
+            preview = root / "preview.json"
+            summary = root / "summary.md"
+            write_outputs(None, head, preview, root, summary, 10, baseline_paths=base)
+            self.assertEqual(["base", "head"], [e["commitSha"] for e in load_history(preview)["entries"]])
+            report = summary.read_text(encoding="utf-8")
+            self.assertIn("Base `base` → PR `head`", report)
+            self.assertIn("100.000 µs → 80.000 µs | -20.00% | 200.000 µs → 300.000 µs | +50.00%", report)
+            self.assertIn("20.000 ms → 25.000 ms | +25.00% | 40.000 ms → 30.000 ms | -25.00%", report)
+
+            changed = make_result("head", 0, 0.08, 0.3)
+            changed["environment"]["processorCount"] = 8
+            head[0].write_text(json.dumps(changed), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "environments differ"):
+                write_outputs(None, head, preview, root, summary, 10, baseline_paths=base)
+
     @patch("update_rtt_history.subprocess.run")
     def test_populate_commit_subjects_backfills_missing_titles(self, run_mock) -> None:
         run_mock.return_value = SimpleNamespace(returncode=0, stdout="* Fix receive queue\n")

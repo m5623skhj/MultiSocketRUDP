@@ -78,7 +78,7 @@ PR CI는 PR 번호를 concurrency group으로 사용한다. 같은 PR에 새 com
 | 수동 `workflow_dispatch` | Job Summary, 30일 artifact | 안 함 |
 | `benchmark-data` push | workflow를 실행하지 않음 | 해당 없음 |
 
-PR 결과는 `benchmark-data`의 직전 공식 측정과 비교한다. `main`에 병합된 뒤에는 별도 수정 없이 해당 commit의 측정을 다시 수행하고, 성공한 결과를 `rtt-history.json`에 기록한다. 같은 commit을 다시 측정하면 새 행을 추가하지 않고 기존 결과를 교체한다.
+PR 이벤트의 base SHA(일반적으로 `main`)와 head SHA를 각각 체크아웃하고 같은 Windows runner에서 기준 빌드 → PR 빌드 → 기준 측정 → PR 측정 → 비교 순으로 진행한다. 두 커밋의 서버와 클라이언트는 각각 별도 경로에 빌드한다. `main`에 병합된 뒤에는 해당 commit을 다시 측정하고 성공한 결과를 `rtt-history.json`에 기록한다. 같은 commit을 다시 측정하면 기존 결과를 교체한다.
 
 ### 고정 측정 조건
 
@@ -94,7 +94,7 @@ PR 결과는 `benchmark-data`의 직전 공식 측정과 비교한다. `main`에
 | 채널 비교 | 단독은 응답 직후 다음 1건, 비신뢰 유실은 요청별 타임아웃 후 진행. 혼합은 10ms마다 비신뢰 10건·신뢰 1건 |
 | 채널 표본 | 단독은 각 채널 워밍업 100건·본 측정 1,000건 × 3 runs. 혼합은 run당 비신뢰 1,000건·신뢰 100건, 응답 timeout 1초 |
 | 대표값 | 각 run 통계의 중앙값 |
-| 실행 제한 | Ping/Pong은 warmup과 각 run 각각 300초. 채널은 각 run의 연결·워밍업·본 측정 합계 60초. workflow는 최대 45분 |
+| 실행 제한 | Ping/Pong은 warmup과 각 run 각각 300초. 채널은 각 run의 연결·워밍업·본 측정 합계 60초. 측정 job은 PR 90분, 그 외 45분 |
 
 0%·10%와 세 채널 시나리오는 같은 runner에서 순차 실행한다. 병렬 측정은 CPU 경합으로 RTT를 왜곡하고 singleton BotTester 상태를 공유할 수 있으므로 사용하지 않는다.
 Ping/Pong은 각 warmup/run의 시작과 완료, P95/P99, 경과 시간, 초당 처리량을 콘솔에 출력하며 각 실행은 300초로 제한한다. 채널은 run별 경과 시간과 결과를 `channel-*.json`에 기록한다. 단독 측정에서 비신뢰 요청은 1초 타임아웃 후 다음 요청으로 진행하고, 신뢰 요청은 타임아웃 시 측정을 실패 처리한다. 비신뢰 요청도 run 전체의 60초 제한은 적용받는다.
@@ -109,7 +109,7 @@ Ping/Pong은 각 warmup/run의 시작과 완료, P95/P99, 경과 시간, 초당 
 - 채널 SVG의 RTT 축·툴팁·하단 표와 채널 요약의 RTT는 µs로 표시한다. JSON의 `p50Ms`·`p95Ms`·`p99Ms`는 ms를 유지하고 표시할 때만 변환한다. 응답률·변화율은 %를 유지한다.
 - `rtt-loss-0.svg`와 `rtt-loss-10.svg`의 변화율은 현재 값과 이전 최대 5개 측정 중앙값을 비교한 백분율이다.
 - `channel-unreliable-only.svg`와 `channel-mixed.svg`의 변화율은 같은 commit을 제외한 직전 호환 측정값과 비교한 백분율이다. 이전 5개 중앙값을 사용하지 않는다. `channel-comparison.svg`는 변화율 대신 양쪽 RTT와 응답률을 표시한다. RTT 변화율이 양수면 지연이 증가한 것이다.
-- Job Summary와 PR 코멘트의 변화율은 직전 공식 측정과 비교한다.
+- PR 코멘트와 Job Summary의 변화율은 같은 job에서 측정한 기준 커밋 대비 값이다. `main` push와 수동 실행은 이전 공식 측정과 비교한다.
 - `Max`는 hosted runner의 OS 스케줄링 노이즈에 민감하므로 표의 참고값으로만 남기고 추세 그래프에는 사용하지 않는다.
 - 저장소 `README.md`는 `benchmark-data` 브랜치의 raw SVG를 표시하므로 공식 이력이 갱신되면 별도 README commit 없이 그래프도 바뀐다.
 
@@ -152,7 +152,7 @@ RTT workflow가 실패하면 다음 순서로 확인한다.
 3. `rtt-loss-0.json`과 `rtt-loss-10.json` 생성 여부를 artifact에서 확인한다.
 4. `channel-unreliable-only.json`, `channel-reliable-baseline.json`, `channel-mixed.json` 생성 여부를 확인한다.
    단독 결과의 `schemaVersion=3`, 각 run의 시도 수와 응답률·`timedOut`, `channel-comparison.svg`의 측정 쌍 표시 여부도 확인한다. 기존 버전만 있거나 조건이 맞는 쌍이 없으면 비교 그래프는 대기 안내를 표시한다.
-5. PR 비교가 실패하면 `benchmark-data` 브랜치의 `rtt-history.json`과 `channel-history.json`을 읽을 수 있는지 확인한다.
+5. PR 비교가 실패하면 artifact의 `base/`와 루트에서 각각 기준 커밋과 PR의 JSON·서버 로그를 확인한다. 공식 이력은 PR 비교에 사용하지 않는다.
 6. `main` 측정은 성공했지만 이력 기록이 실패하면 workflow의 `contents: write` 권한과 branch 정책을 확인한다.
 
 ---

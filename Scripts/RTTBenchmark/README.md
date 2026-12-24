@@ -24,7 +24,7 @@
 
 양쪽은 동일한 순차 요청 방식을 사용하지만 실제 요청률을 고정하지는 않습니다. 응답과 타임아웃이 다음 송신 시점을 결정하므로, 최대 처리량이나 같은 초당 부하에서의 성능 우위는 별도 측정이 필요합니다.
 
-`channel-*.json` 원본과 `channel-summary.md`를 artifact로 올리고 PR 코멘트·Job Summary에 RTT와 응답률을 함께 표시합니다. 동일 버전·조건의 이전 공식 커밋과 p95 및 응답률 변화량을 비교합니다. 버전 3 단독 측정과 버전 1 혼합 측정은 부하 방식이 달라 직접 증감률을 계산하지 않습니다. main 결과는 `benchmark-data`의 `channel-history.json`에 최근 150개 시나리오 결과를 저장합니다. 최초 측정이나 조건이 다르면 비교값은 N/A입니다.
+`channel-*.json` 원본과 `channel-summary.md`를 artifact로 올리고 PR 코멘트·Job Summary에 RTT와 응답률을 함께 표시합니다. PR에서는 같은 runner에서 측정한 기준 커밋과, `main` push에서는 이전 공식 커밋과 p95 및 응답률 변화량을 비교합니다. 버전 3 단독 측정과 버전 1 혼합 측정은 부하 방식이 달라 직접 증감률을 계산하지 않습니다. main 결과는 `benchmark-data`의 `channel-history.json`에 최근 150개 시나리오 결과를 저장합니다. 최초 측정이나 조건이 다르면 비교값은 N/A입니다.
 
 RTT 증가나 일부 비신뢰성 유실만으로 CI를 실패시키지 않습니다. 연결 실패·제한 시간 초과·연결 종료·송신 수용 실패·사용한 채널의 응답 전무는 실패입니다. 장시간 부하나 인위적 손실 테스트는 이 짧은 커밋 측정에 포함하지 않습니다.
 
@@ -46,14 +46,15 @@ RTT Benchmark는 `ContentsServer`와 BotTester를 서로 다른 프로세스로 
 | 대표값 | 각 run 통계의 중앙값 |
 | Ping/Pong 실행 제한 | warmup과 각 run은 각각 최대 300초 |
 | 채널 실행 제한 | 각 run의 연결·워밍업·본 측정을 합쳐 60초, 요청별 timeout 1초 |
-| workflow 실행 제한 | 최대 45분 |
+| 측정 job 실행 제한 | PR 90분, 그 외 45분 |
 
 두 유실 시나리오는 같은 러너에서 순차 실행합니다. 병렬 실행은 CPU 경합으로 RTT를 왜곡하고 singleton BotTester 상태를 공유할 수 있으므로 사용하지 않습니다.
 Ping/Pong은 각 warmup/run의 시작과 완료, P95/P99, 경과 시간, 초당 처리량을 콘솔에 출력합니다. 채널 측정의 run별 경과 시간과 결과는 `channel-*.json`에서 확인합니다.
 
 ## GitHub Actions 동작
 
-- PR에서는 측정 결과와 직전 공식 측정 대비 P95/P99 변화율을 PR 코멘트와 Job Summary에 출력합니다.
+- PR에서는 이벤트의 base SHA(일반적으로 `main`)와 head SHA를 별도 디렉터리에 체크아웃합니다. 하나의 Windows runner에서 기준 빌드 → PR 빌드 → 기준 측정 → PR 측정 순으로 진행합니다. 두 빌드 모두 해당 커밋의 서버와 클라이언트를 사용하고, PR의 실행 스크립트로 같은 조건을 적용합니다.
+- PR 코멘트와 Job Summary에는 두 SHA, P95/P99 및 채널별 P95·응답률의 측정값과 변화량을 표시합니다. artifact의 `base/`에 기준 원본과 로그를, 루트에 PR 원본과 로그를 저장합니다. PR 미리보기는 이번 두 측정만 사용하며 공식 이력을 읽거나 갱신하지 않습니다.
 - `main` push에서는 측정을 다시 수행한 뒤 `benchmark-data` 브랜치의 `rtt-history.json`을 자동 갱신합니다.
 - 측정 대상 commit의 제목을 자동 기록하고, 그래프 하단과 `benchmark-data` README에 최근 10회의 날짜·commit·P95/P99 RTT(ms)를 표시합니다.
 - 같은 commit의 Ping/Pong 결과는 교체합니다. 채널 결과는 commit·시나리오·측정 버전이 모두 같은 항목만 교체합니다.

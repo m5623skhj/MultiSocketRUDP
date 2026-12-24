@@ -65,7 +65,7 @@ def render_trend(history, scenario):
            '<rect width="100%" height="100%" rx="12" fill="#0d1117"/>',
            '<style>text{font:13px sans-serif;fill:#c9d1d9}.title{font-size:22px;font-weight:bold}</style>',
            f'<text x="28" y="38" class="title">{html.escape(title)}</text>',
-           '<text x="28" y="66">Latest 10 compatible main measurements · medians across runs</text>']
+           f'<text x="28" y="66">Latest {len(entries)} compatible measurements · medians across runs</text>']
 
     def label(x, y, value):
         svg.append(f'<text x="{x}" y="{y}">{html.escape(str(value))}</text>')
@@ -141,11 +141,13 @@ def render_trend(history, scenario):
     return '\n'.join(svg)
 
 
-def render(results, history):
+def render(results, history, *, same_runner=False):
+    comparison = 'Base → PR on the same runner. ' if same_runner else ''
+    reference = 'Base' if same_runner else 'Previous'
     lines = ['## Channel RTT / delivery', '',
              'RTT is measured per request ID, including send queue delay. Missing responses are excluded from RTT and included in delivery loss.',
-             'Values are medians across runs. Standalone v3 waits for each response/timeout; mixed throughput includes the drain interval. RTT includes send queue delay. Latency changes are informational.', '',
-             '| Scenario | Channel | Delivery % | Responses/s | p50 µs | p95 µs | p99 µs | Timeouts | Previous p95 delta | Delivery delta (pp) |',
+             comparison + 'Values are medians across runs. Standalone v3 waits for each response/timeout; mixed throughput includes the drain interval. RTT includes send queue delay. Latency changes are informational.', '',
+             f'| Scenario | Channel | Delivery % | Responses/s | p50 µs | p95 µs | p99 µs | Timeouts | {reference} p95 delta | Delivery delta (pp) |',
              '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|']
     def fmt(value):
         return 'N/A' if value is None else f'{value:.3f}'
@@ -165,6 +167,9 @@ def render(results, history):
             delivery_delta = fmt(values[0] - old_delivery) if old_delivery is not None else 'N/A'
             names = ('deliveryPercent', 'responsesPerSecond', 'p50Ms', 'p95Ms', 'p99Ms', 'timedOut')
             displayed = [format_metric(value, name) for value, name in zip(values, names)]
+            if same_runner and previous:
+                displayed[0] = f'{fmt(old_delivery)} → {displayed[0]}'
+                displayed[3] = f'{format_metric(old_p95, "p95Ms")} → {displayed[3]}'
             lines.append('| ' + ' | '.join([result['scenarioName'], channel, *displayed, delta, delivery_delta]) + ' |')
     baseline = next((r for r in results if r['scenarioName'] == 'reliable-baseline'), None)
     mixed = next((r for r in results if r['scenarioName'] == 'mixed'), None)
@@ -178,7 +183,9 @@ def render(results, history):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--history')
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--history')
+    source.add_argument('--baseline-results', nargs='+')
     parser.add_argument('--results', nargs='+', required=True)
     parser.add_argument('--output-history', required=True)
     parser.add_argument('--markdown', required=True)
@@ -186,7 +193,9 @@ def main():
     args = parser.parse_args()
     history = json.loads(Path(args.history).read_text(encoding='utf-8-sig')) if args.history else []
     results = [json.loads(Path(path).read_text(encoding='utf-8-sig')) for path in args.results]
-    markdown = render(results, history)
+    if args.baseline_results:
+        history = [json.loads(Path(path).read_text(encoding='utf-8-sig')) for path in args.baseline_results]
+    markdown = render(results, history, same_runner=bool(args.baseline_results))
     keys = {(r['commitSha'], r['scenarioName'], r['schemaVersion']) for r in results}
     history = [r for r in history if (r['commitSha'], r['scenarioName'], r['schemaVersion']) not in keys] + results
     for path, content in ((args.output_history, json.dumps(history[-150:], indent=2)), (args.markdown, markdown)):
