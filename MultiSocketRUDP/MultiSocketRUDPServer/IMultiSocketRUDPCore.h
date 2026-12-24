@@ -4,10 +4,8 @@
 
 struct SendPacketInfo;
 
-class RUDPSession;
-
 // ----------------------------------------
-// @brief RUDPSession이 서버 코어의 송신 및 연결 해제 기능을 호출하기 위한 내부 인터페이스입니다.
+// @brief RUDPSession이 서버 코어의 송신 및 RIO 기능을 호출하기 위한 내부 인터페이스입니다.
 // 세션이 구체적인 MultiSocketRUDPCore 구현에 직접 의존하지 않도록 경계를 제공합니다.
 // ----------------------------------------
 class ICore
@@ -23,18 +21,9 @@ public:
 	// ----------------------------------------
 	virtual bool SendPacket(SendPacketInfo* sendPacketInfo) const = 0;
 	// ----------------------------------------
-	// @brief 세션을 비동기 연결 해제 대상 큐에 추가합니다.
-	// ----------------------------------------
-	virtual void PushToDisconnectTargetSession(RUDPSession& session) = 0;
-	// ----------------------------------------
 	// @brief 지정 스레드의 재전송 스케줄러 잠금 아래 패킷 정보를 재전송 제외 상태로 표시합니다.
 	// ----------------------------------------
 	virtual void MarkSendPacketInfoErased(OUT SendPacketInfo* eraseTarget, ThreadIdType threadId) = 0;
-
-	// ----------------------------------------
-	// @brief 세션 ID에 해당하는 활성 세션의 연결 해제를 요청합니다.
-	// ----------------------------------------
-	virtual void DisconnectSession(SessionIdType disconnectTargetSessionId) const = 0;
 
 	[[nodiscard]]
 	// ----------------------------------------

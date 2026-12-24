@@ -4,6 +4,8 @@
 #include "MultiSocketRUDPCoreFunctionDelegate.h"
 #include "RUDPPacketProcessor.h"
 #include "RUDPSessionManager.h"
+#include "RUDPThreadManager.h"
+#include "../Common/etc/EnumTypes.h"
 #include "RIOManager.h"
 
 class MultiSocketRUDPCoreTestAccess
@@ -22,14 +24,23 @@ public:
 
 	static void CleanupSessionRelease(MultiSocketRUDPCore& core)
 	{
+		core.SignalWorkerStopEvents();
+		core.StopAllThreads();
+		core.CloseWorkerEventHandles();
 		MultiSocketRUDPCoreFunctionDelegate::Instance().Clear(core);
-		CloseHandle(core.sessionReleaseEventHandle);
-		core.sessionReleaseEventHandle = nullptr;
-		for (const auto handle : core.recvLogicThreadEventHandles)
+	}
+
+	static bool StartReleaseWorker(MultiSocketRUDPCore& core)
+	{
+		core.sessionReleaseStopEventHandle = CreateEvent(nullptr, TRUE, FALSE, nullptr);
+		if (core.sessionReleaseStopEventHandle == nullptr)
 		{
-			CloseHandle(handle);
+			return false;
 		}
-		core.recvLogicThreadEventHandles.clear();
+		core.threadManager = std::make_unique<RUDPThreadManager>();
+		core.threadManager->StartThreads(THREAD_GROUP::SESSION_RELEASE_THREAD,
+			[&core](const std::stop_token& token, BYTE) { core.RunSessionReleaseThread(token); }, 1);
+		return true;
 	}
 
 	// Use the real release pipeline with unregistered RIO buffers and no network threads.
@@ -45,9 +56,47 @@ public:
 		return *core.sessionManager;
 	}
 
-	static bool FinalizeSessionRelease(MultiSocketRUDPCore& core, const SessionIdType sessionId)
+	static RUDPSession* AcquireSession(MultiSocketRUDPCore& core)
 	{
-		return core.TryFinalizeSessionRelease(sessionId, GetTickCount64());
+		return core.AcquireSession();
+	}
+
+	static RUDPSession* ReserveSession(MultiSocketRUDPCore& core)
+	{
+		auto* session = core.AcquireSession();
+		if (session == nullptr || core.InitReserveSession(*session) != CONNECT_RESULT_CODE::SUCCESS)
+		{
+			return nullptr;
+		}
+		return session;
+	}
+
+	static SESSION_RELEASE_RESULT ResolveReleaseRequest(RUDPSessionManager& manager,
+		const SessionReleaseRequest request, RUDPSession*& target)
+	{
+		return manager.ResolveReleaseRequest(request, target);
+	}
+
+	static SESSION_RELEASE_RESULT FinalizeRelease(RUDPSessionManager& manager, const SessionReleaseRequest request)
+	{
+		return manager.FinalizeRelease(request);
+	}
+
+	using FinalizeResult = MultiSocketRUDPCore::SESSION_FINALIZE_RESULT;
+
+	static FinalizeResult FinalizeSessionRelease(MultiSocketRUDPCore& core, const SessionReleaseRequest request)
+	{
+		return core.TryFinalizeSessionRelease(request, GetTickCount64());
+	}
+
+	static std::vector<SessionReleaseRequest> TakeReleaseRequests(MultiSocketRUDPCore& core)
+	{
+		return core.TakeReleaseRequests();
+	}
+
+	static void RequeueReleaseRequests(MultiSocketRUDPCore& core, const std::vector<SessionReleaseRequest>& requests)
+	{
+		core.RequeueReleaseRequests(requests);
 	}
 
 	static bool InitializeRecvLogic(MultiSocketRUDPCore& core)
@@ -80,12 +129,17 @@ public:
 		{
 			return {};
 		}
-		return core.TakeReleaseSessionIds();
+		return TakeReleaseSessionIds(core);
 	}
 
 	static std::vector<SessionIdType> TakeReleaseSessionIds(MultiSocketRUDPCore& core)
 	{
-		return core.TakeReleaseSessionIds();
+		std::vector<SessionIdType> ids;
+		for (const auto request : core.TakeReleaseRequests())
+		{
+			ids.push_back(request.sessionId);
+		}
+		return ids;
 	}
 
 	static void InitializeRetransmission(MultiSocketRUDPCore& core, const PacketRetransmissionCount limit)

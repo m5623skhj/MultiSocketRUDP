@@ -67,7 +67,6 @@ private:
 	static bool EnqueueContextResult(const IOContext* contextResult, NetBuffer* buffer, BYTE threadId);
 	static RUDPSession* AcquireSession();
 	static CONNECT_RESULT_CODE InitReserveSession(OUT RUDPSession& session);
-    static void DisconnectSession(SessionIdType sessionId);
     static void PushToDisconnectTargetSession(RUDPSession& session);
 
 private:

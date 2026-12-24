@@ -58,7 +58,7 @@ RUDPSession* RUDPSessionManager::AcquireSession()
 
 	{
 		std::scoped_lock lock(unusedSessionIdListLock);
-		if (unusedSessionIdList.empty() == true)
+		if (sessionAcquisitionBlocked || unusedSessionIdList.empty())
 		{
 			return nullptr;
 		}
@@ -77,32 +77,70 @@ RUDPSession* RUDPSessionManager::AcquireSession()
 	}
 }
 
-bool RUDPSessionManager::ReleaseSession(SessionIdType sessionId)
+SESSION_RELEASE_RESULT RUDPSessionManager::CheckReleaseLocked(
+	const SessionReleaseRequest request, OUT SESSION_STATE& outState) const
 {
+	const auto sessionId = request.sessionId;
 	if (sessionId >= sessionList.size() || sessionList[sessionId] == nullptr)
 	{
-		LOG_ERROR("Invalid sessionId in ReleaseSession");
-		return false;
+		return SESSION_RELEASE_RESULT::INVALID_SESSION_ID;
 	}
 
-	const auto sessionState = sessionList[sessionId]->GetSessionState();
-	if (sessionState != SESSION_STATE::RELEASING &&
-		sessionState != SESSION_STATE::RELEASING_BY_ABORT_RESERVED)
+	const auto& session = *sessionList[sessionId];
+	if (session.GetSessionGeneration() != request.generation)
 	{
-		LOG_ERROR("Session is not in RELEASING state in ReleaseSession");
-		return false;
+		return SESSION_RELEASE_RESULT::STALE_REQUEST;
 	}
 
-	const auto disconnectedReason = sessionList[sessionId]->GetDisconnectedReason();
+	outState = session.GetSessionState();
+	if (unusedSessionIdSet.contains(sessionId))
 	{
+		return outState == SESSION_STATE::DISCONNECTED
+			? SESSION_RELEASE_RESULT::ALREADY_RELEASED
+			: SESSION_RELEASE_RESULT::INVALID_SESSION_STATE;
+	}
+
+	if (outState != SESSION_STATE::RELEASING && outState != SESSION_STATE::RELEASING_BY_ABORT_RESERVED)
+	{
+		return SESSION_RELEASE_RESULT::INVALID_SESSION_STATE;
+	}
+
+	return SESSION_RELEASE_RESULT::SUCCESS;
+}
+
+SESSION_RELEASE_RESULT RUDPSessionManager::ResolveReleaseRequest(
+	const SessionReleaseRequest request, OUT RUDPSession*& outSession)
+{
+	std::scoped_lock lock(unusedSessionIdListLock);
+	SESSION_STATE state;
+	const auto result = CheckReleaseLocked(request, state);
+	outSession = result == SESSION_RELEASE_RESULT::SUCCESS ? sessionList[request.sessionId] : nullptr;
+	if (result == SESSION_RELEASE_RESULT::INVALID_SESSION_ID || result == SESSION_RELEASE_RESULT::INVALID_SESSION_STATE)
+	{
+		sessionAcquisitionBlocked = true;
+	}
+	return result;
+}
+
+SESSION_RELEASE_RESULT RUDPSessionManager::FinalizeRelease(const SessionReleaseRequest request)
+{
+	const auto sessionId = request.sessionId;
+	SESSION_STATE sessionState;
+	DISCONNECT_REASON disconnectedReason;
+	{
+		// Read the state and reason under the same lock that protects reinitialization.
 		std::scoped_lock lock(unusedSessionIdListLock);
-		if (unusedSessionIdSet.contains(sessionId))
+		const auto result = CheckReleaseLocked(request, sessionState);
+		if (result != SESSION_RELEASE_RESULT::SUCCESS)
 		{
-			LOG_ERROR("Session already released in ReleaseSession");
-			return false;
+			// Block acquisition under the pool lock before Core publishes the post-cleanup failure.
+			sessionAcquisitionBlocked = true;
+			return result;
 		}
 
-		sessionDelegate.InitializeSession(*sessionList[sessionId]);
+		auto& session = *sessionList[sessionId];
+		disconnectedReason = session.GetDisconnectedReason();
+		sessionDelegate.InitializeSession(session);
 		unusedSessionIdList.emplace_back(sessionId);
 		unusedSessionIdSet.emplace(sessionId);
 	}
@@ -112,7 +150,7 @@ bool RUDPSessionManager::ReleaseSession(SessionIdType sessionId)
 		DecrementConnectedCount(disconnectedReason);
 	}
 
-	return true;
+	return SESSION_RELEASE_RESULT::SUCCESS;
 }
 
 RUDPSession* RUDPSessionManager::GetUsingSession(const SessionIdType sessionId)
@@ -328,6 +366,7 @@ bool RUDPSessionManager::CreateSessionPool()
 			sessionList = std::move(newSessionList);
 			unusedSessionIdList = std::move(newUnusedSessionIdList);
 			unusedSessionIdSet = std::move(newUnusedSessionIdSet);
+			sessionAcquisitionBlocked = false;
 			for (auto& session : createdSessions)
 			{
 				std::ignore = session.release();
@@ -341,11 +380,4 @@ bool RUDPSessionManager::CreateSessionPool()
 		LOG_ERROR(std::format("Exception during session pool creation: {}", e.what()));
 		return false;
 	}
-}
-
-bool RUDPSessionManager::IsUnusedSession(const SessionIdType sessionId) const
-{
-	std::scoped_lock lock(unusedSessionIdListLock);
-
-	return unusedSessionIdSet.contains(sessionId);
 }

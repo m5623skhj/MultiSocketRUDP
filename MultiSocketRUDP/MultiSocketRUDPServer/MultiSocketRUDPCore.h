@@ -35,6 +35,7 @@ enum class SERVER_FATAL_ERROR_CODE : unsigned char
 	RIO_COMPLETION_QUEUE_CORRUPT,
 	RECV_LOGIC_WAIT_FAILED,
 	RECV_LOGIC_EVENT_SIGNAL_FAILED,
+	SESSION_POOL_RELEASE_FAILED,
 };
 
 struct ServerFatalError
@@ -42,6 +43,8 @@ struct ServerFatalError
 	SERVER_FATAL_ERROR_CODE code{};
 	ThreadIdType threadId{};
 	unsigned long nativeErrorCode{};
+	SessionIdType sessionId{ INVALID_SESSION_ID };
+	SESSION_RELEASE_RESULT releaseResult{ SESSION_RELEASE_RESULT::SUCCESS };
 };
 
 using ServerFatalErrorHandler = std::function<void(const ServerFatalError&)>;
@@ -147,8 +150,7 @@ public:
 	unsigned int GetUnreliableQueueCapacity() const { return unreliableQueueCapacity; }
 
 private:
-	void DisconnectSession(SessionIdType disconnectTargetSessionId) const override;
-	void PushToDisconnectTargetSession(RUDPSession& session) override;
+	void PushToDisconnectTargetSession(RUDPSession& session);
 	void StopLoggerThread();
 	// ----------------------------------------
 	// @brief 최초 치명 오류를 저장하고 등록된 상위 레이어 콜백에 전달합니다.
@@ -254,7 +256,6 @@ private:
 	RUDPSession* AcquireSession() const;
 	[[nodiscard]]
 	inline RUDPSession* GetUsingSession(SessionIdType sessionId) const;
-	RUDPSession* GetReleasingSession(SessionIdType sessionId) const;
 
 private:
 	std::vector<std::unique_ptr<RetransmissionScheduler>> retransmissionSchedulers;
@@ -275,25 +276,32 @@ private:
 	void ProcessRetransmission(SendPacketInfo* sendPacketInfo, ThreadIdType threadId);
 	void RunSessionReleaseThread(const std::stop_token& stopToken);
 	// ----------------------------------------
-	// @brief 잠금 아래 누적된 해제 대상 ID를 현재 처리 배치로 이동합니다.
-	// @return 이번 반복에서 처리할 세션 ID 목록입니다.
+	// @brief 세션 ID와 요청 당시의 세대를 함께 가져옵니다.
 	// ----------------------------------------
 	[[nodiscard]]
-	std::vector<SessionIdType> TakeReleaseSessionIds();
+	std::vector<SessionReleaseRequest> TakeReleaseRequests();
+
+	enum class SESSION_FINALIZE_RESULT : unsigned char
+	{
+		COMPLETED,
+		RETRY,
+		FATAL_ERROR,
+	};
+
 	// ----------------------------------------
-	// @brief 세션의 I/O drain 상태를 확인하고 가능하면 최종 해제합니다.
-	// @return 해제가 끝났거나 대상이 더 이상 유효하지 않으면 true입니다.
+	// @brief 단일 해제 스레드에서 세션의 I/O 정리와 풀 반환을 순서대로 시도합니다.
+	// @return RETRY인 경우에만 다시 처리합니다. 풀 반환 실패 시 정리와 콜백을 반복하지 않습니다.
 	// ----------------------------------------
 	[[nodiscard]]
-	bool TryFinalizeSessionRelease(SessionIdType sessionId, unsigned long long now);
+	SESSION_FINALIZE_RESULT TryFinalizeSessionRelease(SessionReleaseRequest request, unsigned long long now);
 	// ----------------------------------------
 	// @brief 해제가 일정 시간 이상 지연된 세션의 drain 상태를 진단 로그로 남깁니다.
 	// ----------------------------------------
 	void LogSessionReleaseStall(RUDPSession& session, SessionIdType sessionId, unsigned long long now);
 	// ----------------------------------------
-	// @brief 아직 drain되지 않은 세션 ID를 다음 해제 반복에서 다시 처리하도록 등록합니다.
+	// @brief 아직 drain되지 않은 해제 요청을 원래 세대 그대로 다시 등록합니다.
 	// ----------------------------------------
-	void RequeueReleaseSessionIds(const std::vector<SessionIdType>& sessionIds);
+	void RequeueReleaseRequests(const std::vector<SessionReleaseRequest>& requests);
 	void RunHeartbeatThread(const std::stop_token& stopToken) const;
 
 private:
@@ -321,8 +329,8 @@ private:
 
 	// objects
 	std::vector<std::unique_ptr<RecvIOCompletedQueue>> recvIOCompletedContexts;
-	std::list<SessionIdType> releaseSessionIdList;
-	std::mutex releaseSessionIdListLock;
+	std::list<SessionReleaseRequest> releaseRequests;
+	std::mutex releaseRequestsLock;
 	CTLSMemoryPool<RecvIOCompletedContext> recvIOCompletedContextPool;
 
 #pragma endregion thread

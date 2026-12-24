@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "../Logger/Logger.h"
+#include "../Common/etc/CoreConstants.h"
 #include "../Common/TLS/TLSHelper.h"
 #include "../ContentsServer/PacketIdType.h"
 #include "../ContentsServer/Protocol.h"
@@ -25,6 +27,8 @@
 #include "../MultiSocketRUDPServer/MultiSocketRUDPCore.h"
 #include "../MultiSocketRUDPServer/PacketHandlerUtil.h"
 #include "../MultiSocketRUDPServer/RUDPSession.h"
+#include "../CoreTest/MultiSocketRUDPCoreTestAccess.h"
+#include "../CoreTest/RUDPSessionTestAccess.h"
 
 namespace
 {
@@ -322,6 +326,11 @@ namespace
 			serverCore.StopServer();
 		}
 
+		RUDPSession* ReserveSession()
+		{
+			return MultiSocketRUDPCoreTestAccess::ReserveSession(serverCore);
+		}
+
 		[[nodiscard]]
 		unsigned short GetConnectedSessionCount() const
 		{
@@ -566,6 +575,16 @@ namespace
 			ASSERT_TRUE(serverStarted);
 		}
 
+		void RemoveOptionFiles() const
+		{
+			if (optionFiles.has_value())
+			{
+				std::error_code errorCode;
+				std::filesystem::remove(optionFiles->sessionBrokerOptionPath, errorCode);
+				std::filesystem::remove(optionFiles->clientSessionGetterOptionPath, errorCode);
+			}
+		}
+
 		void TearDown() override
 		{
 			if (server != nullptr && serverStarted)
@@ -575,12 +594,7 @@ namespace
 				std::cout << "[IntegrationTest] server stopped" << std::endl;
 			}
 
-			if (optionFiles.has_value())
-			{
-				std::error_code errorCode;
-				std::filesystem::remove(optionFiles->sessionBrokerOptionPath, errorCode);
-				std::filesystem::remove(optionFiles->clientSessionGetterOptionPath, errorCode);
-			}
+			RemoveOptionFiles();
 
 #if _DEBUG
 			RUDPSession::SetReservedSessionTimeoutMsForTest(30000);
@@ -727,6 +741,45 @@ namespace
 		const auto result = RunClientScenario({ L"--scenario", L"connect" }, 45s);
 		EXPECT_TRUE(result.completed);
 		EXPECT_EQ(result.exitCode, 0u) << result.output;
+	}
+
+	TEST_F(IntegrationFixture, StopServerWaitsForPendingReleaseAndDrainsOtherReservation)
+	{
+		const auto poolSize = server->GetUnusedSessionCount();
+		auto* pending = server->ReserveSession();
+		ASSERT_NE(pending, nullptr);
+		auto* other = server->ReserveSession();
+		ASSERT_NE(other, nullptr);
+		ASSERT_EQ(server->GetUnusedSessionCount(), poolSize - 2);
+
+		// Hold one completion across shutdown. Only StopServer can close the other reservation.
+		RUDPSessionBehaviorAccess::BeginIOCompletion(*pending);
+		RUDPSessionBehaviorAccess::AbortReservedSession(*pending);
+		auto stopResult = std::async(std::launch::async, [this] { server->Stop(); });
+		const bool otherReturned = WaitUntil(5s, [&] {
+			return server->GetUnusedSessionCount() == poolSize - 1 &&
+				other->GetSessionState() == SESSION_STATE::DISCONNECTED;
+		});
+		const auto status = stopResult.wait_for(0ms);
+		if (status == std::future_status::timeout)
+		{
+			RUDPSessionBehaviorAccess::CompleteIOCompletion(*pending);
+		}
+		const auto stopTimeout = std::chrono::milliseconds(LOGIC_THREAD_STOP_SLEEP_TIME) + 5s;
+		if (stopResult.wait_for(stopTimeout) != std::future_status::ready)
+		{
+			// CI runs each case in its own process. Unwinding would block in the async future destructor.
+			std::cerr << "[IntegrationTest] StopServer timed out after " << stopTimeout.count()
+				<< " ms, otherReservationReturned=" << otherReturned << std::endl;
+			RemoveOptionFiles();
+			ExitProcess(ERROR_TIMEOUT);
+		}
+		stopResult.get();
+		serverStarted = false;
+		EXPECT_TRUE(otherReturned);
+		EXPECT_EQ(status, std::future_status::timeout);
+		EXPECT_EQ(GetSessionStats().disconnectedCount.load(), 0);
+		EXPECT_EQ(GetSessionStats().releasedCount.load(), 0);
 	}
 
 	TEST_F(IntegrationFixture, StopServerCancelsIdleTlsConnectionsAndClosesQueuedSockets)
