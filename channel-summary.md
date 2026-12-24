@@ -5,7 +5,7 @@ Values are medians across runs. Standalone v3 waits for each response/timeout; m
 
 | Scenario | Channel | Delivery % | Responses/s | p50 µs | p95 µs | p99 µs | Timeouts | Previous p95 delta | Delivery delta (pp) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| unreliable-only | unreliable | 100.000 | 6732.764 | 140.0 | 169.6 | 194.6 | 0.000 | +230.60% | 0.000 |
-| reliable-baseline | reliable | 100.000 | 5110.841 | 165.4 | 194.0 | 227.6 | 0.000 | +187.83% | 0.000 |
-| mixed | reliable | 100.000 | 39.462 | 159.6 | 259.4 | 342.7 | N/A | +99.85% | 0.000 |
-| mixed | unreliable | 99.800 | 394.224 | 232.9 | 389.2 | 462.1 | N/A | +125.10% | 0.300 |
+| unreliable-only | unreliable | 100.000 | 12030.640 | 84.7 | 108.7 | 120.6 | 0.000 | -35.91% | 0.000 |
+| reliable-baseline | reliable | 100.000 | 10055.415 | 87.3 | 117.5 | 137.2 | 0.000 | -39.43% | 0.000 |
+| mixed | reliable | 100.000 | 39.780 | 134.8 | 350.3 | 620.6 | N/A | +35.04% | 0.000 |
+| mixed | unreliable | 99.200 | 391.838 | 173.5 | 441.9 | 1111.6 | N/A | +13.54% | -0.600 |

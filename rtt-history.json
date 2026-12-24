@@ -3286,6 +3286,68 @@
           }
         }
       ]
+    },
+    {
+      "commitSha": "4d15a51fb43cf66e0be85a6e11cd256523beb508",
+      "commitSubject": "* 동일한 Runner에서 PR 기준 커밋과 변경 커밋의 RTT 비교",
+      "recordedAtUtc": "2026-12-24T16:46:33.4361909+00:00",
+      "serverBuild": "Release /O2",
+      "botTesterBuild": "Release / Optimize=true",
+      "ioWorkerSleepMode": "NO_USE_IO_WORKER_THREAD_SLEEP_FOR_FRAME",
+      "serverThreadCount": 1,
+      "environment": {
+        "operatingSystem": "Microsoft Windows 10.0.26100",
+        "processorCount": 4,
+        "processorIdentifier": "AMD64 Family 25 Model 17 Stepping 1, AuthenticAMD",
+        "runnerName": "GitHub Actions 1000002012",
+        "runnerImage": "win25-vs2026"
+      },
+      "scenarios": [
+        {
+          "scenarioName": "Loss 0%",
+          "lossRate": 0,
+          "lossModel": "bot-tx-and-rx-independent",
+          "sampleCount": 1000,
+          "runCount": 5,
+          "warmupSampleCount": 500,
+          "timeoutMs": 5000,
+          "runTimeoutSeconds": 300,
+          "seedBase": 20260803,
+          "aggregate": {
+            "medianAverageRttMs": 0.1231754,
+            "medianMinRttMs": 0.0541,
+            "medianP50RttMs": 0.1252,
+            "medianP95RttMs": 0.1453,
+            "medianP99RttMs": 0.1619,
+            "medianMaxRttMs": 0.2463,
+            "worstMaxRttMs": 1.4667,
+            "medianElapsedSeconds": 0.1278306,
+            "totalRetransmissionSuspectedCount": 0
+          }
+        },
+        {
+          "scenarioName": "TX/RX Loss 10%",
+          "lossRate": 0.1,
+          "lossModel": "bot-tx-and-rx-independent",
+          "sampleCount": 1000,
+          "runCount": 5,
+          "warmupSampleCount": 100,
+          "timeoutMs": 5000,
+          "runTimeoutSeconds": 300,
+          "seedBase": 20261803,
+          "aggregate": {
+            "medianAverageRttMs": 6.225912199999992,
+            "medianMinRttMs": 0.0352,
+            "medianP50RttMs": 0.0804,
+            "medianP95RttMs": 32.4077,
+            "medianP99RttMs": 66.9916,
+            "medianMaxRttMs": 164.8853,
+            "worstMaxRttMs": 197.3549,
+            "medianElapsedSeconds": 6.2281982,
+            "totalRetransmissionSuspectedCount": 178
+          }
+        }
+      ]
     }
   ]
 }
