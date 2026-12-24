@@ -221,7 +221,7 @@ namespace TLSHelper
         std::vector<char> recvBuffer;
         const auto started = std::chrono::steady_clock::now();
         const auto deadline = connectionDeadline == (std::chrono::steady_clock::time_point::max)()
-            ? started + std::chrono::seconds(12) : connectionDeadline;
+            ? started + BROKER_NEGOTIATION_TIMEOUT : connectionDeadline;
         const auto fail = [&](const char* inReason, const char* inStage, int inSocketError = 0)
         {
             // Preserve cumulative I/O even when a later send/receive fails.

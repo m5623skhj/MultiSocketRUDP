@@ -17,6 +17,9 @@
 
 namespace TLSHelper
 {
+	// One deadline from broker accept through the TLS handshake and protocol negotiation.
+	inline constexpr std::chrono::milliseconds BROKER_NEGOTIATION_TIMEOUT{ 12'000 };
+
 	enum class TlsDecryptResult : uint8_t
 	{
 		None = 0,

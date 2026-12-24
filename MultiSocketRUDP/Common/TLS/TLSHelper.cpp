@@ -66,7 +66,7 @@ namespace TLSHelper
 		};
 
 		const auto deadline = connectionDeadline == (std::chrono::steady_clock::time_point::max)()
-            ? std::chrono::steady_clock::now() + std::chrono::seconds(12) : connectionDeadline;
+            ? std::chrono::steady_clock::now() + BROKER_NEGOTIATION_TIMEOUT : connectionDeadline;
 		auto encrypted = TakePendingHandshakeData();
 		std::vector<char> plain;
 		constexpr size_t MAX_VERSION_STREAM = 65536;
