@@ -164,12 +164,17 @@ def previous_scenario(history: dict[str, Any], entry: dict[str, Any], loss_rate:
     return None
 
 
-def render_markdown(history_before_update: dict[str, Any], entry: dict[str, Any]) -> str:
+def render_markdown(history_before_update: dict[str, Any], entry: dict[str, Any],
+                    baseline: dict[str, Any] | None = None) -> str:
+    comparison = f"Commit: `{entry['commitSha'][:12]}`  "
+    if baseline:
+        comparison = (f"Same runner · Base `{baseline['commitSha'][:12]}` → PR `{entry['commitSha'][:12]}`  "
+                      "\nDeltas compare the PR with the base measured in this job.  ")
     lines = [
         "<!-- RTT_BENCHMARK_SUMMARY_MARKER -->",
         "## RTT Benchmark Result",
         "",
-        f"Commit: `{entry['commitSha'][:12]}`  ",
+        comparison,
         f"Server: `{entry['serverBuild']}`, IO worker: `{entry['ioWorkerSleepMode']}`  ",
         f"Server threads: `{entry['serverThreadCount']}`  ",
         f"BotTester: `{entry['botTesterBuild']}`",
@@ -182,6 +187,13 @@ def render_markdown(history_before_update: dict[str, Any], entry: dict[str, Any]
         aggregate = scenario["aggregate"]
         previous = previous_scenario(history_before_update, entry, float(scenario["lossRate"]))
         previous_aggregate = previous["aggregate"] if previous is not None else None
+
+        def percentile(key: str) -> str:
+            current = format_rtt(float(aggregate[key]))
+            if baseline and previous_aggregate:
+                return f"{format_rtt(float(previous_aggregate[key]))} → {current}"
+            return current
+
         p95_delta = percent_delta(
             float(aggregate["medianP95RttMs"]),
             float(previous_aggregate["medianP95RttMs"]) if previous_aggregate else None,
@@ -197,9 +209,9 @@ def render_markdown(history_before_update: dict[str, Any], entry: dict[str, Any]
                     scenario["scenarioName"],
                     f"{scenario['sampleCount']:,} × {scenario['runCount']}",
                     format_rtt(float(aggregate["medianAverageRttMs"])),
-                    format_rtt(float(aggregate["medianP95RttMs"])),
+                    percentile("medianP95RttMs"),
                     format_delta(p95_delta),
-                    format_rtt(float(aggregate["medianP99RttMs"])),
+                    percentile("medianP99RttMs"),
                     format_delta(p99_delta),
                     format_rtt(float(aggregate["worstMaxRttMs"])),
                 ]
@@ -276,7 +288,7 @@ def render_svg(history: dict[str, Any], loss_rate: float, max_points: int) -> st
     p95_rolling = _rolling_delta(entries, loss_rate, "medianP95RttMs")
     p99_rolling = _rolling_delta(entries, loss_rate, "medianP99RttMs")
     subtitle = (
-        f"Latest vs previous 5 measurements median: P95 {format_delta(p95_rolling)}, "
+        f"Latest vs median of up to 5 prior measurements: P95 {format_delta(p95_rolling)}, "
         f"P99 {format_delta(p99_rolling)}"
     )
 
@@ -312,7 +324,7 @@ def render_svg(history: dict[str, Any], loss_rate: float, max_points: int) -> st
         for index, value in enumerate(values):
             svg.append(f'<circle cx="{x_position(index):.2f}" cy="{y_position(value):.2f}" r="4" fill="{color}"><title>{format_rtt(value)}</title></circle>')
 
-    svg.append('<text x="930" y="405" text-anchor="end" class="label">Latest 10 official main measurements · adjusted Y axis</text>')
+    svg.append(f'<text x="930" y="405" text-anchor="end" class="label">Latest {len(entries)} measurements · adjusted Y axis</text>')
     svg.extend(
         [
             '<line x1="28" y1="426" x2="932" y2="426" stroke="#30363d" stroke-width="1"/>',
@@ -346,11 +358,13 @@ def render_svg(history: dict[str, Any], loss_rate: float, max_points: int) -> st
     return "\n".join(svg)
 
 
-def render_data_readme(history: dict[str, Any], entry: dict[str, Any], max_points: int) -> str:
+def render_data_readme(history: dict[str, Any], entry: dict[str, Any], max_points: int, *, same_runner: bool = False) -> str:
+    description = ("This preview compares the base and PR commits measured on the same runner." if same_runner else
+                   f"rtt-history.json keeps the complete official Ping/Pong history. Its charts and table render the latest {max_points} `main` measurements.")
     lines = [
         "# RTT benchmark history",
         "",
-        f"rtt-history.json keeps the complete official Ping/Pong history. Its charts and table render the latest {max_points} `main` measurements.",
+        description,
         "",
         "## Packet loss 0%",
         "",
@@ -423,11 +437,22 @@ def write_outputs(
     max_points: int,
     commit_subject: str | None = None,
     repository_path: Path | None = None,
+    baseline_paths: list[Path] | None = None,
 ) -> None:
     history = load_history(history_path)
-    history_before_update = json.loads(json.dumps(history))
     results = load_results(result_paths)
     entry = create_entry(results, commit_subject)
+    baseline = None
+    if baseline_paths:
+        base_results = load_results(baseline_paths)
+        keys = ("lossRate", "lossModel", "sampleCount", "runCount", "warmupSampleCount",
+                "timeoutMs", "runTimeoutSeconds", "seedBase", "serverThreadCount", "environment")
+        for base, current in zip(base_results, results, strict=True):
+            if any(base[key] != current[key] for key in keys):
+                raise ValueError("Base and PR benchmark settings or environments differ.")
+        baseline = create_entry(base_results)
+        upsert_entry(history, baseline)
+    history_before_update = json.loads(json.dumps(history))
     upsert_entry(history, entry)
     populate_commit_subjects(history, repository_path)
 
@@ -439,15 +464,18 @@ def write_outputs(
         json.dumps(history, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    markdown_path.write_text(render_markdown(history_before_update, entry), encoding="utf-8")
+    markdown_path.write_text(render_markdown(history_before_update, entry, baseline), encoding="utf-8")
     (output_directory / "rtt-loss-0.svg").write_text(render_svg(history, 0.0, max_points), encoding="utf-8")
     (output_directory / "rtt-loss-10.svg").write_text(render_svg(history, 0.1, max_points), encoding="utf-8")
-    (output_directory / "README.md").write_text(render_data_readme(history, entry, max_points), encoding="utf-8")
+    readme = render_data_readme(history, entry, max_points, same_runner=baseline is not None)
+    (output_directory / "README.md").write_text(readme, encoding="utf-8")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--history", type=Path)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--history", type=Path)
+    source.add_argument("--baseline-results", type=Path, nargs="+")
     parser.add_argument("--results", type=Path, nargs="+", required=True)
     parser.add_argument("--output-history", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -470,6 +498,7 @@ def main() -> int:
         args.markdown,
         args.max_points,
         repository_path=args.repository,
+        baseline_paths=args.baseline_results,
     )
     return 0
 

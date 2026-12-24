@@ -302,7 +302,7 @@ C++ consumer는 Native GTest의 `PacketCryptoTest.AesGcmMatchesProtocolV2GoldenV
 
 `RttBenchmark.yml`은 Windows hosted runner에서 서버를 MSVC x64 Release `/O2`로 빌드하고, `RUDP_RTT_BENCHMARK_BUILD`로 IO worker sleep을 제거한다. 측정 중에는 hosted runner CPU 경합을 줄이기 위해 서버 `THREAD_COUNT`를 1로 고정하며 0%와 TX/RX 각각 10% 유실 시나리오, 비신뢰성 단독·신뢰성 기준·혼합 채널 시나리오를 순차 측정한다.
 
-- PR: 직전 공식 측정 대비 P95/P99 변화율과 채널별 응답률을 Job Summary와 PR 코멘트에 표시
+- PR은 같은 runner에서 기준 커밋과 PR을 순차 측정하고 P95/P99 변화율과 채널별 응답률을 Job Summary와 PR 코멘트에 표시
 - `main` push: 측정 후 `benchmark-data` 브랜치의 RTT·채널 JSON 이력과 최근 10회 SVG 그래프를 자동 갱신
 - 수동 실행: 진단 결과와 artifact만 만들고 공식 이력은 변경하지 않음
 

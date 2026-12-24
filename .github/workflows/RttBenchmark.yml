@@ -25,19 +25,36 @@ jobs:
   benchmark:
     name: Release RTT benchmark
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 90 || 45 }}
+    defaults:
+      run:
+        working-directory: source
     permissions:
       contents: read
       pull-requests: write
     env:
+      BASE_COMMIT_SHA: ${{ github.event.pull_request.base.sha }}
       BENCHMARK_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
     steps:
-      - name: Checkout
+      - name: Checkout PR base
+        if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
         with:
+          ref: ${{ env.BASE_COMMIT_SHA }}
+          path: base
+          submodules: recursive
+          persist-credentials: false
+          token: ${{ secrets.SUBMODULE_ACCESS_TOKEN || github.token }}
+
+      - name: Checkout benchmark commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BENCHMARK_COMMIT_SHA }}
+          path: source
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: ${{ github.event_name != 'pull_request' }}
           token: ${{ secrets.SUBMODULE_ACCESS_TOKEN || github.token }}
 
       - name: Setup .NET 9
@@ -53,47 +70,56 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Restore native dependencies
-        run: nuget restore MultiSocketRUDP/MultiSocketRUDP.sln
-
-      - name: Build server (Release x64 /O2, no IO worker sleep)
+      - name: Build Release server and client (base first, then target)
         env:
           _CL_: /O2 /DRUDP_RTT_BENCHMARK_BUILD
-        run: >-
-          msbuild MultiSocketRUDP/MultiSocketRUDP.sln
-          /m
-          /t:ContentsServer
-          /p:Configuration=Release
-          /p:Platform=x64
-
-      - name: Build RTT benchmark client (Release optimized)
-        run: >-
-          dotnet build
-          MultiSocketRUDPBotTester/MultiSocketRUDPBotTester.RttBenchmark/MultiSocketRUDPBotTester.RttBenchmark.csproj
-          --configuration Release
-          -p:Optimize=true
+        shell: pwsh
+        run: |
+          function Build-RttTarget($directory, $sha) {
+            Push-Location $directory
+            try {
+              Write-Host "Building $sha in $PWD"
+              nuget restore MultiSocketRUDP/MultiSocketRUDP.sln
+              if ($LASTEXITCODE -ne 0) { throw "Restore failed for $sha." }
+              msbuild MultiSocketRUDP/MultiSocketRUDP.sln /m /t:ContentsServer /p:Configuration=Release /p:Platform=x64
+              if ($LASTEXITCODE -ne 0) { throw "Server build failed for $sha." }
+              dotnet build MultiSocketRUDPBotTester/MultiSocketRUDPBotTester.RttBenchmark/MultiSocketRUDPBotTester.RttBenchmark.csproj `
+                --configuration Release -p:Optimize=true
+              if ($LASTEXITCODE -ne 0) { throw "Client build failed for $sha." }
+            } finally {
+              Pop-Location
+            }
+          }
+          if ($env:BASE_COMMIT_SHA) { Build-RttTarget "../base" $env:BASE_COMMIT_SHA }
+          Build-RttTarget "." $env:BENCHMARK_COMMIT_SHA
 
       - name: Run history generator unit tests
         run: python -m unittest discover -s Scripts/RTTBenchmark -p "test_*.py"
 
-      - name: Run RTT scenarios
+      - name: Run RTT scenarios sequentially (base first, then target)
         shell: pwsh
         run: |
-          ./Scripts/RTTBenchmark/Invoke-RttBenchmark.ps1 `
-            -ServerExecutable "MultiSocketRUDP/x64/Release/ContentsServer.exe" `
-            -ServerWorkingDirectory "MultiSocketRUDP/ContentsServer" `
-            -BenchmarkDll "MultiSocketRUDPBotTester/MultiSocketRUDPBotTester.RttBenchmark/bin/Release/net9.0-windows7.0/MultiSocketRUDPBotTester.RttBenchmark.dll" `
-            -OutputDirectory "rtt-results" `
-            -CommitSha $env:BENCHMARK_COMMIT_SHA `
-            -ServerThreadCount 1 `
-            -ZeroLossWarmupSamples 500 `
-            -ZeroLossSamples 1000 `
-            -LossWarmupSamples 100 `
-            -LossSamples 1000 `
-            -RunCount 5 `
-            -RunTimeoutSeconds 300
+          function Invoke-RttTarget($directory, $sha, $outputDirectory) {
+            Write-Host "Measuring $sha in $directory"
+            ./Scripts/RTTBenchmark/Invoke-RttBenchmark.ps1 `
+              -ServerExecutable "$directory/MultiSocketRUDP/x64/Release/ContentsServer.exe" `
+              -ServerWorkingDirectory "$directory/MultiSocketRUDP/ContentsServer" `
+              -BenchmarkDll "$directory/MultiSocketRUDPBotTester/MultiSocketRUDPBotTester.RttBenchmark/bin/Release/net9.0-windows7.0/MultiSocketRUDPBotTester.RttBenchmark.dll" `
+              -OutputDirectory $outputDirectory `
+              -CommitSha $sha `
+              -ServerThreadCount 1 `
+              -ZeroLossWarmupSamples 500 `
+              -ZeroLossSamples 1000 `
+              -LossWarmupSamples 100 `
+              -LossSamples 1000 `
+              -RunCount 5 `
+              -RunTimeoutSeconds 300
+          }
+          if ($env:BASE_COMMIT_SHA) { Invoke-RttTarget "../base" $env:BASE_COMMIT_SHA "rtt-results/base" }
+          Invoke-RttTarget "." $env:BENCHMARK_COMMIT_SHA "rtt-results"
 
       - name: Load official benchmark history
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
           git ls-remote --exit-code --heads origin benchmark-data | Out-Null
@@ -103,6 +129,12 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Failed to fetch benchmark-data." }
             git show FETCH_HEAD:rtt-history.json | Set-Content -LiteralPath previous-rtt-history.json -Encoding utf8
             if ($LASTEXITCODE -ne 0) { throw "Failed to read rtt-history.json." }
+            git cat-file -e FETCH_HEAD:channel-history.json 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              git show FETCH_HEAD:channel-history.json | Set-Content previous-channel-history.json -Encoding utf8
+              if ($LASTEXITCODE -ne 0) { throw "Failed to read channel history." }
+            }
+            $global:LASTEXITCODE = 0
           } elseif ($remoteCheckExitCode -eq 2) {
             Write-Host "No benchmark-data branch exists yet."
             $global:LASTEXITCODE = 0
@@ -114,7 +146,9 @@ jobs:
         shell: pwsh
         run: |
           $historyArguments = @()
-          if (Test-Path -LiteralPath "previous-rtt-history.json") {
+          if ($env:BASE_COMMIT_SHA) {
+            $historyArguments = @("--baseline-results", "rtt-results/base/rtt-loss-0.json", "rtt-results/base/rtt-loss-10.json")
+          } elseif (Test-Path -LiteralPath "previous-rtt-history.json") {
             $historyArguments = @("--history", "previous-rtt-history.json")
           }
 
@@ -135,13 +169,12 @@ jobs:
         shell: pwsh
         run: |
           $historyArguments = @()
-          git cat-file -e FETCH_HEAD:channel-history.json 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            git show FETCH_HEAD:channel-history.json | Set-Content previous-channel-history.json -Encoding utf8
-            if ($LASTEXITCODE -ne 0) { throw "Failed to read channel history." }
+          if ($env:BASE_COMMIT_SHA) {
+            $historyArguments = @('--baseline-results', 'rtt-results/base/channel-unreliable-only.json',
+              'rtt-results/base/channel-reliable-baseline.json', 'rtt-results/base/channel-mixed.json')
+          } elseif (Test-Path -LiteralPath "previous-channel-history.json") {
             $historyArguments = @('--history', 'previous-channel-history.json')
           }
-          $global:LASTEXITCODE = 0
           python Scripts/RTTBenchmark/channel_history.py @historyArguments `
             --results rtt-results/channel-unreliable-only.json rtt-results/channel-reliable-baseline.json rtt-results/channel-mixed.json `
             --output-history rtt-results/channel-history.json --markdown rtt-results/channel-summary.md `
@@ -159,7 +192,7 @@ jobs:
           script: |
             const fs = require('fs');
             const marker = '<!-- RTT_BENCHMARK_SUMMARY_MARKER -->';
-            const body = fs.readFileSync('rtt-results/rtt-summary.md', 'utf8');
+            const body = fs.readFileSync('source/rtt-results/rtt-summary.md', 'utf8');
             const { data: comments } = await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -187,7 +220,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rtt-benchmark-${{ env.BENCHMARK_COMMIT_SHA }}
-          path: rtt-results/
+          path: source/rtt-results/
           if-no-files-found: warn
           retention-days: 30
 

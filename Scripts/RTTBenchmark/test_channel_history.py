@@ -141,6 +141,21 @@ class ChannelHistoryTests(unittest.TestCase):
         self.assertIn('+100.00%', report)
         self.assertIn('-20.000', report)
 
+    def test_pr_uses_fresh_base_for_latency_and_delivery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for item in (result('base', .2, 98), result('head', .3, 97)):
+                (root / item['commitSha']).write_text(json.dumps(item), encoding='utf-8')
+            args = ['channel_history.py', '--baseline-results', str(root / 'base'),
+                    '--results', str(root / 'head'), '--output-history', str(root / 'preview.json'),
+                    '--markdown', str(root / 'summary.md')]
+            with patch('sys.argv', args):
+                main()
+            report = (root / 'summary.md').read_text(encoding='utf-8')
+            self.assertIn('98.000 → 97.000', report)
+            self.assertIn('200.0 → 300.0', report)
+            self.assertIn('+50.00% | -1.000', report)
+
     def test_missing_responses_are_not_zero_latency(self):
         report = render([result('new', None, 0)], [result('old', 1)])
         self.assertIn('N/A', report)
