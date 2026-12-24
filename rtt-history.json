@@ -3224,6 +3224,68 @@
           }
         }
       ]
+    },
+    {
+      "commitSha": "d0649a95a0752d52bae681867751fd95a94ae82b",
+      "commitSubject": "* TLS 브로커의 누적 협상 제한에 맞춰 통합 테스트 대기 시간 수정",
+      "recordedAtUtc": "2026-12-24T16:34:11.0951624+00:00",
+      "serverBuild": "Release /O2",
+      "botTesterBuild": "Release / Optimize=true",
+      "ioWorkerSleepMode": "NO_USE_IO_WORKER_THREAD_SLEEP_FOR_FRAME",
+      "serverThreadCount": 1,
+      "environment": {
+        "operatingSystem": "Microsoft Windows 10.0.26100",
+        "processorCount": 4,
+        "processorIdentifier": "AMD64 Family 25 Model 1 Stepping 1, AuthenticAMD",
+        "runnerName": "GitHub Actions 1000002005",
+        "runnerImage": "win25-vs2026"
+      },
+      "scenarios": [
+        {
+          "scenarioName": "Loss 0%",
+          "lossRate": 0,
+          "lossModel": "bot-tx-and-rx-independent",
+          "sampleCount": 1000,
+          "runCount": 5,
+          "warmupSampleCount": 500,
+          "timeoutMs": 5000,
+          "runTimeoutSeconds": 300,
+          "seedBase": 20260803,
+          "aggregate": {
+            "medianAverageRttMs": 0.1887455,
+            "medianMinRttMs": 0.104,
+            "medianP50RttMs": 0.2008,
+            "medianP95RttMs": 0.2362,
+            "medianP99RttMs": 0.2594,
+            "medianMaxRttMs": 0.3796,
+            "worstMaxRttMs": 1.5426,
+            "medianElapsedSeconds": 0.1958147,
+            "totalRetransmissionSuspectedCount": 0
+          }
+        },
+        {
+          "scenarioName": "TX/RX Loss 10%",
+          "lossRate": 0.1,
+          "lossModel": "bot-tx-and-rx-independent",
+          "sampleCount": 1000,
+          "runCount": 5,
+          "warmupSampleCount": 100,
+          "timeoutMs": 5000,
+          "runTimeoutSeconds": 300,
+          "seedBase": 20261803,
+          "aggregate": {
+            "medianAverageRttMs": 5.8623289000000085,
+            "medianMinRttMs": 0.06,
+            "medianP50RttMs": 0.147,
+            "medianP95RttMs": 32.3917,
+            "medianP99RttMs": 64.5866,
+            "medianMaxRttMs": 200.9613,
+            "worstMaxRttMs": 297.7589,
+            "medianElapsedSeconds": 5.8656901,
+            "totalRetransmissionSuspectedCount": 190
+          }
+        }
+      ]
     }
   ]
 }

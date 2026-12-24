@@ -8584,5 +8584,305 @@
     ],
     "runCount": 3,
     "healthy": true
+  },
+  {
+    "schemaVersion": 3,
+    "commitSha": "d0649a95a0752d52bae681867751fd95a94ae82b",
+    "scenarioName": "unreliable-only",
+    "recordedAtUtc": "2026-12-24T16:34:11.9881843+00:00",
+    "sampleCount": 1000,
+    "warmupSampleCount": 100,
+    "timeoutMs": 1000,
+    "serverThreadCount": 1,
+    "operatingSystem": "Microsoft Windows 10.0.26100",
+    "processorCount": 4,
+    "runs": [
+      {
+        "reliable": {
+          "attempted": 0,
+          "accepted": 0,
+          "received": 0,
+          "late": 0,
+          "deliveryPercent": 0,
+          "responsesPerSecond": 0,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "timedOut": 0
+        },
+        "unreliable": {
+          "attempted": 1000,
+          "accepted": 1000,
+          "received": 1000,
+          "late": 0,
+          "deliveryPercent": 100,
+          "responsesPerSecond": 6732.764459621591,
+          "p50Ms": 0.14,
+          "p95Ms": 0.1727,
+          "p99Ms": 0.2136,
+          "timedOut": 0
+        },
+        "connected": true,
+        "elapsedSeconds": 0.1485274
+      },
+      {
+        "reliable": {
+          "attempted": 0,
+          "accepted": 0,
+          "received": 0,
+          "late": 0,
+          "deliveryPercent": 0,
+          "responsesPerSecond": 0,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "timedOut": 0
+        },
+        "unreliable": {
+          "attempted": 1000,
+          "accepted": 1000,
+          "received": 1000,
+          "late": 0,
+          "deliveryPercent": 100,
+          "responsesPerSecond": 6057.676348045006,
+          "p50Ms": 0.1428,
+          "p95Ms": 0.1696,
+          "p99Ms": 0.1946,
+          "timedOut": 0
+        },
+        "connected": true,
+        "elapsedSeconds": 0.1650798
+      },
+      {
+        "reliable": {
+          "attempted": 0,
+          "accepted": 0,
+          "received": 0,
+          "late": 0,
+          "deliveryPercent": 0,
+          "responsesPerSecond": 0,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "timedOut": 0
+        },
+        "unreliable": {
+          "attempted": 1000,
+          "accepted": 1000,
+          "received": 1000,
+          "late": 0,
+          "deliveryPercent": 100,
+          "responsesPerSecond": 7094.291649167413,
+          "p50Ms": 0.1377,
+          "p95Ms": 0.1632,
+          "p99Ms": 0.1904,
+          "timedOut": 0
+        },
+        "connected": true,
+        "elapsedSeconds": 0.1409584
+      }
+    ],
+    "runCount": 3,
+    "healthy": true
+  },
+  {
+    "schemaVersion": 3,
+    "commitSha": "d0649a95a0752d52bae681867751fd95a94ae82b",
+    "scenarioName": "reliable-baseline",
+    "recordedAtUtc": "2026-12-24T16:34:13.0153946+00:00",
+    "sampleCount": 1000,
+    "warmupSampleCount": 100,
+    "timeoutMs": 1000,
+    "serverThreadCount": 1,
+    "operatingSystem": "Microsoft Windows 10.0.26100",
+    "processorCount": 4,
+    "runs": [
+      {
+        "reliable": {
+          "attempted": 1000,
+          "accepted": 1000,
+          "received": 1000,
+          "late": 0,
+          "deliveryPercent": 100,
+          "responsesPerSecond": 5292.441810925399,
+          "p50Ms": 0.1564,
+          "p95Ms": 0.1969,
+          "p99Ms": 0.2276,
+          "timedOut": 0
+        },
+        "unreliable": {
+          "attempted": 0,
+          "accepted": 0,
+          "received": 0,
+          "late": 0,
+          "deliveryPercent": 0,
+          "responsesPerSecond": 0,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "timedOut": 0
+        },
+        "connected": true,
+        "elapsedSeconds": 0.1889487
+      },
+      {
+        "reliable": {
+          "attempted": 1000,
+          "accepted": 1000,
+          "received": 1000,
+          "late": 0,
+          "deliveryPercent": 100,
+          "responsesPerSecond": 4914.526554169877,
+          "p50Ms": 0.1693,
+          "p95Ms": 0.194,
+          "p99Ms": 0.219,
+          "timedOut": 0
+        },
+        "unreliable": {
+          "attempted": 0,
+          "accepted": 0,
+          "received": 0,
+          "late": 0,
+          "deliveryPercent": 0,
+          "responsesPerSecond": 0,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "timedOut": 0
+        },
+        "connected": true,
+        "elapsedSeconds": 0.2034784
+      },
+      {
+        "reliable": {
+          "attempted": 1000,
+          "accepted": 1000,
+          "received": 1000,
+          "late": 0,
+          "deliveryPercent": 100,
+          "responsesPerSecond": 5110.841372260908,
+          "p50Ms": 0.1654,
+          "p95Ms": 0.191,
+          "p99Ms": 0.2331,
+          "timedOut": 0
+        },
+        "unreliable": {
+          "attempted": 0,
+          "accepted": 0,
+          "received": 0,
+          "late": 0,
+          "deliveryPercent": 0,
+          "responsesPerSecond": 0,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "timedOut": 0
+        },
+        "connected": true,
+        "elapsedSeconds": 0.1956625
+      }
+    ],
+    "runCount": 3,
+    "healthy": true
+  },
+  {
+    "schemaVersion": 1,
+    "commitSha": "d0649a95a0752d52bae681867751fd95a94ae82b",
+    "scenarioName": "mixed",
+    "recordedAtUtc": "2026-12-24T16:34:24.4803854+00:00",
+    "sampleCount": 1000,
+    "warmupSampleCount": 100,
+    "timeoutMs": 1000,
+    "serverThreadCount": 1,
+    "operatingSystem": "Microsoft Windows 10.0.26100",
+    "processorCount": 4,
+    "runs": [
+      {
+        "reliable": {
+          "attempted": 100,
+          "accepted": 100,
+          "received": 100,
+          "late": 0,
+          "deliveryPercent": 100,
+          "responsesPerSecond": 39.46185863381073,
+          "p50Ms": 0.1784,
+          "p95Ms": 0.2939,
+          "p99Ms": 0.3588,
+          "timedOut": 0
+        },
+        "unreliable": {
+          "attempted": 1000,
+          "accepted": 1000,
+          "received": 999,
+          "late": 0,
+          "deliveryPercent": 99.9,
+          "responsesPerSecond": 394.2239677517691,
+          "p50Ms": 0.2329,
+          "p95Ms": 0.4225,
+          "p99Ms": 1.4797,
+          "timedOut": 0
+        },
+        "connected": true,
+        "elapsedSeconds": 2.5340925
+      },
+      {
+        "reliable": {
+          "attempted": 100,
+          "accepted": 100,
+          "received": 100,
+          "late": 0,
+          "deliveryPercent": 100,
+          "responsesPerSecond": 38.9536261365743,
+          "p50Ms": 0.1596,
+          "p95Ms": 0.2579,
+          "p99Ms": 0.3427,
+          "timedOut": 0
+        },
+        "unreliable": {
+          "attempted": 1000,
+          "accepted": 1000,
+          "received": 998,
+          "late": 0,
+          "deliveryPercent": 99.8,
+          "responsesPerSecond": 388.7571888430115,
+          "p50Ms": 0.2296,
+          "p95Ms": 0.3892,
+          "p99Ms": 0.4436,
+          "timedOut": 0
+        },
+        "connected": true,
+        "elapsedSeconds": 2.5671551
+      },
+      {
+        "reliable": {
+          "attempted": 100,
+          "accepted": 100,
+          "received": 100,
+          "late": 0,
+          "deliveryPercent": 100,
+          "responsesPerSecond": 39.8022496868359,
+          "p50Ms": 0.1542,
+          "p95Ms": 0.2594,
+          "p99Ms": 0.3118,
+          "timedOut": 0
+        },
+        "unreliable": {
+          "attempted": 1000,
+          "accepted": 1000,
+          "received": 995,
+          "late": 0,
+          "deliveryPercent": 99.5,
+          "responsesPerSecond": 396.0323843840172,
+          "p50Ms": 0.2415,
+          "p95Ms": 0.374,
+          "p99Ms": 0.4621,
+          "timedOut": 0
+        },
+        "connected": true,
+        "elapsedSeconds": 2.5124208
+      }
+    ],
+    "runCount": 3,
+    "healthy": true
   }
 ]
