@@ -382,24 +382,12 @@ unsigned int MultiSocketRUDPCore::GetMaxRetransmissionMs() const
 	return maxRetransmissionMs;
 }
 
-void MultiSocketRUDPCore::DisconnectSession(const SessionIdType disconnectTargetSessionId) const
-{
-	if (not sessionManager->ReleaseSession(disconnectTargetSessionId))
-	{
-		return;
-	}
-
-	const auto log = Logger::MakeLogObject<ServerLog>();
-	log->logString = std::format("Session id {} is disconnected", disconnectTargetSessionId);
-	Logger::GetInstance().WriteLog(log);
-}
-
 void MultiSocketRUDPCore::PushToDisconnectTargetSession(RUDPSession& session)
 {
-	std::scoped_lock lock(releaseSessionIdListLock);
+	std::scoped_lock lock(releaseRequestsLock);
 	// The queue mutex publishes session changes, including the reason, to the release thread.
 	session.onSessionReleaseTime = GetTickCount64();
-	releaseSessionIdList.emplace_back(session.GetSessionId());
+	releaseRequests.push_back({ session.GetSessionId(), session.GetSessionGeneration() });
 	SetEvent(sessionReleaseEventHandle);
 }
 
@@ -689,8 +677,8 @@ void MultiSocketRUDPCore::CloseRetransmissionSchedulerHandles()
 void MultiSocketRUDPCore::ClearAllSession()
 {
 	{
-		std::scoped_lock lock(releaseSessionIdListLock);
-		releaseSessionIdList.clear();
+		std::scoped_lock lock(releaseRequestsLock);
+		releaseRequests.clear();
 	}
 
 	if (sessionManager == nullptr)
@@ -708,17 +696,14 @@ void MultiSocketRUDPCore::ReleaseAllSession() const
 
 RUDPSession* MultiSocketRUDPCore::AcquireSession() const
 {
-	return sessionManager->AcquireSession();
+	// Serialize admission with publication of the first fatal error.
+	std::scoped_lock lock(fatalErrorLock);
+	return fatalError.has_value() ? nullptr : sessionManager->AcquireSession();
 }
 
 RUDPSession* MultiSocketRUDPCore::GetUsingSession(const SessionIdType sessionId) const
 {
 	return sessionManager->GetUsingSession(sessionId);
-}
-
-RUDPSession* MultiSocketRUDPCore::GetReleasingSession(const SessionIdType sessionId) const
-{
-	return sessionManager->GetReleasingSession(sessionId);
 }
 
 CONNECT_RESULT_CODE MultiSocketRUDPCore::InitReserveSession(OUT RUDPSession& session) const

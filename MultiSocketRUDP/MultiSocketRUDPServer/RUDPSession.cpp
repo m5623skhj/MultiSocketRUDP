@@ -99,35 +99,31 @@ void RUDPSession::DoDisconnect(const DISCONNECT_REASON inDisconnectSession)
 	MultiSocketRUDPCoreFunctionDelegate::PushToDisconnectTargetSession(*this);
 }
 
-void RUDPSession::Disconnect()
+bool RUDPSession::TryFinalizeDisconnect()
 {
 	if (not stateMachine.IsReleasing())
 	{
-		return;
+		return false;
 	}
 
-	BeginIOShutdown();
-	if (not CanFinalizeIO())
+	if (not BeginIOShutdown() || not CanFinalizeIO())
 	{
-		return;
+		return false;
 	}
 
 	FinalizeRIOCleanup();
+	rioContext.GetSendContext().ForEachAndClearSendPacketInfoMap([this](SendPacketInfo* info)
 	{
-		rioContext.GetSendContext().ForEachAndClearSendPacketInfoMap([this](SendPacketInfo* info)
-		{
-			core.MarkSendPacketInfoErased(info, threadId);
-			SendPacketInfo::Free(info);
-		});
-	}
+		core.MarkSendPacketInfoErased(info, threadId);
+		SendPacketInfo::Free(info);
+	});
 
 	if (stateMachine.GetSessionState() == SESSION_STATE::RELEASING)
 	{
 		OnReleased();
 	}
 
-	const SessionIdType disconnectTargetSessionId = sessionId;
-	MultiSocketRUDPCoreFunctionDelegate::DisconnectSession(disconnectTargetSessionId);
+	return true;
 }
 
 bool RUDPSession::SendPacket(IPacket& packet)
@@ -521,19 +517,24 @@ void RUDPSession::CloseSocket()
 	socketContext.CloseSocket();
 }
 
-void RUDPSession::BeginIOShutdown()
+bool RUDPSession::BeginIOShutdown()
 {
 	{
 		std::scoped_lock lock(sendLifecycleMutex);
-		if (ioShutdownStarted || activeSendOperations != 0)
+		if (ioShutdownStarted)
 		{
-			return;
+			return true;
+		}
+
+		if (activeSendOperations != 0)
+		{
+			return false;
 		}
 
 		const auto& recvBuffer = rioContext.GetRecvBuffer();
 		if (recvBuffer.pendingRecvLogic.load(std::memory_order_acquire) != 0)
 		{
-			return;
+			return false;
 		}
 
 		ioShutdownStarted = true;
@@ -545,6 +546,7 @@ void RUDPSession::BeginIOShutdown()
 	}
 
 	CloseSocket();
+	return true;
 }
 
 void RUDPSession::BeginIOCompletion()

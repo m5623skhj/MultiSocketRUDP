@@ -11,12 +11,30 @@ class MultiSocketRUDPCore;
 // ----------------------------------------
 using SessionFactoryFunc = std::function<RUDPSession* (MultiSocketRUDPCore&)>;
 
+struct SessionReleaseRequest
+{
+	SessionIdType sessionId;
+	uint32_t generation;
+};
+
+enum class SESSION_RELEASE_RESULT : unsigned char
+{
+	SUCCESS,
+	INVALID_SESSION_ID,
+	INVALID_SESSION_STATE,
+	ALREADY_RELEASED,
+	STALE_REQUEST,
+};
+
 // ----------------------------------------
 // @brief RUDP 세션의 생성, 관리, 재사용을 담당하는 매니저 클래스입니다.
 // 세션 풀을 통해 효율적인 세션 관리를 제공하고 연결된 세션 수를 추적합니다.
 // ----------------------------------------
 class RUDPSessionManager
 {
+	friend MultiSocketRUDPCore;
+	friend class MultiSocketRUDPCoreTestAccess;
+
 public:
 	// ----------------------------------------
 	// @brief RUDPSessionManager 클래스의 생성자입니다.
@@ -48,17 +66,10 @@ public:
 
 	// ----------------------------------------
 	// @brief 재사용 대기 목록에서 세션 하나를 획득합니다.
-	// @return 초기화 전이거나 세션 풀이 소진된 경우 nullptr을 반환합니다.
+	// @return 초기화 전이거나 풀이 소진 또는 차단된 경우 nullptr을 반환합니다.
 	// ----------------------------------------
 	[[nodiscard]]
 	RUDPSession* AcquireSession();
-	// ----------------------------------------
-	// @brief 지정된 세션 ID의 세션을 풀로 반환하여 재사용 가능하게 만듭니다.
-	// 유효하지 않은 세션 ID, RELEASING이 아닌 상태 또는 이미 해제된 세션이면 오류를 기록합니다.
-	// @param sessionId 해제할 세션의 고유 ID입니다.
-	// @return 세션을 재사용 대기 목록에 반환했으면 true를 반환합니다.
-	// ----------------------------------------
-	bool ReleaseSession(SessionIdType sessionId);
 
 public:
 	// ----------------------------------------
@@ -160,11 +171,15 @@ private:
 	// ----------------------------------------
 	[[nodiscard]]
 	bool CreateSessionPool();
-	// ----------------------------------------
-	// @brief 특정 세션 ID가 현재 사용 가능한(재사용 대기 중인) 상태인지 확인합니다.
-	// ----------------------------------------
+
+	// Core 해제 스레드에서만 요청을 확인하고 I/O 정리 후 동일 세대를 풀에 반환합니다.
 	[[nodiscard]]
-	bool IsUnusedSession(SessionIdType sessionId) const;
+	SESSION_RELEASE_RESULT ResolveReleaseRequest(SessionReleaseRequest request, OUT RUDPSession*& outSession);
+	[[nodiscard]]
+	SESSION_RELEASE_RESULT FinalizeRelease(SessionReleaseRequest request);
+	// unusedSessionIdListLock을 보유한 상태에서만 호출합니다.
+	[[nodiscard]]
+	SESSION_RELEASE_RESULT CheckReleaseLocked(SessionReleaseRequest request, OUT SESSION_STATE& outState) const;
 
 private:
 	BYTE numOfWorkerThreads{};
@@ -181,6 +196,7 @@ private:
 
 	std::list<SessionIdType> unusedSessionIdList;
 	mutable std::recursive_mutex unusedSessionIdListLock;
+	bool sessionAcquisitionBlocked{}; // unusedSessionIdListLock으로 보호합니다.
 
 	bool isInitialized{};
 	MultiSocketRUDPCore& core;

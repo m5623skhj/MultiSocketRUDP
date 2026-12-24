@@ -117,8 +117,9 @@ private:
 	// ----------------------------------------
 	// @brief 해제 세션의 송신 준비와 수신 로직 drain 후 OnDisconnected와 소켓 종료를 한 번만 수행합니다.
 	// @details 송신 작업 또는 수신 로직이 남아 있으면 다음 해제 반복에서 다시 시도합니다.
+	// @return 소켓 종료를 이미 시작했거나 이번 호출에서 시작했으면 true입니다.
 	// ----------------------------------------
-	void BeginIOShutdown();
+	bool BeginIOShutdown();
 	// ----------------------------------------
 	// @brief 완료 처리 진입을 기록하여 세션의 조기 풀 반환을 방지합니다.
 	// ----------------------------------------
@@ -149,10 +150,11 @@ private:
 private:
 	bool TryConnect(NetBuffer& recvPacket, const sockaddr_in& inClientAddr);
 	// ----------------------------------------
-	// @brief RELEASING 상태의 세션을 최종적으로 해제하고 DISCONNECTED 상태로 전환합니다.
-	// @details 소켓 종료가 시작됐고 모든 RIO/로직 작업이 drain된 경우에만 RIO 리소스를 정리하고 풀로 반환합니다.
+	// @brief 해제 중인 세션의 I/O 및 송신 리소스를 최종 정리합니다.
+	// @return 정리가 완료되어 코어가 세션을 풀로 반환할 수 있으면 true입니다.
 	// ----------------------------------------
-	void Disconnect();
+	[[nodiscard]]
+	bool TryFinalizeDisconnect();
 	// Call this function when the client sends a disconnect packet
 	void Disconnect(NetBuffer& recvPacket);
 	[[nodiscard]]

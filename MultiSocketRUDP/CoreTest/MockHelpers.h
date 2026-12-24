@@ -81,34 +81,13 @@ public:
 		return dummyTable;
 	}
 
-	void DisconnectSession(const SessionIdType id) const override
-	{
-		++const_cast<MockCore*>(this)->disconnectSessionCount;
-		const_cast<MockCore*>(this)->lastDisconnectedSessionId = id;
-	}
-
-	void PushToDisconnectTargetSession(RUDPSession& session) override
-	{
-		++pushToDisconnectCount;
-		lastPushedSession = &session;
-	}
-
 	void ResetCounts()
 	{
-		sendPacketCount = eraseSendPacketInfoCount
-			= disconnectSessionCount = pushToDisconnectCount = 0;
+		sendPacketCount = eraseSendPacketInfoCount = 0;
 		lastErasedPacketInfo = nullptr;
-		lastDisconnectedSessionId = INVALID_SESSION_ID;
-		lastPushedSession = nullptr;
 	}
 
 	mutable RIO_EXTENSION_FUNCTION_TABLE dummyTable{};
-
-	int pushToDisconnectCount = 0;
-	RUDPSession* lastPushedSession = nullptr;
-
-	int disconnectSessionCount = 0;
-	SessionIdType lastDisconnectedSessionId = INVALID_SESSION_ID;
 
 	int eraseSendPacketInfoCount = 0;
 	SendPacketInfo* lastErasedPacketInfo = nullptr;

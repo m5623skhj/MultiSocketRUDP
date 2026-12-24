@@ -9,26 +9,58 @@
 #include "MultiSocketRUDPCoreTestAccess.h"
 #include <array>
 #include <barrier>
+#include <chrono>
 #include <stdexcept>
 
 namespace
 {
+	template<typename T>
+	concept CanQueueDisconnect = requires(T& core, RUDPSession& session)
+	{
+		core.PushToDisconnectTargetSession(session);
+	};
+
+	template<typename T>
+	concept CanReleaseById = requires(T& manager, SessionIdType id) { manager.ReleaseSession(id); };
+	template<typename T>
+	concept CanResolveRelease = requires(T& manager, SessionReleaseRequest request, RUDPSession*& target)
+	{
+		manager.ResolveReleaseRequest(request, target);
+	};
+	template<typename T>
+	concept CanFinalizeRelease = requires(T& manager, SessionReleaseRequest request) { manager.FinalizeRelease(request); };
+
+	static_assert(!CanQueueDisconnect<ICore> && !CanQueueDisconnect<MultiSocketRUDPCore>);
+	static_assert(!CanReleaseById<RUDPSessionManager>);
+	static_assert(!CanResolveRelease<RUDPSessionManager>);
+	static_assert(!CanFinalizeRelease<RUDPSessionManager>);
+
 	class ManagerTestSession final : public RUDPSession
 	{
 	public:
 		explicit ManagerTestSession(MultiSocketRUDPCore& inCore) : RUDPSession(inCore) {}
 		~ManagerTestSession() override { ++destroyedCount; }
 		void OnDisconnected() override { ++disconnectedCalls; }
-		void OnReleased() override { ++releasedCalls; }
-		int disconnectedCalls{};
-		int releasedCalls{};
+		void OnReleased() override
+		{
+			++releasedCalls;
+			if (invalidateStateOnRelease)
+			{
+				SetStateMachineToDisconnect();
+			}
+		}
+		bool invalidateStateOnRelease{};
+		std::atomic_int disconnectedCalls{};
+		std::atomic_int releasedCalls{};
 		static inline std::atomic_int destroyedCount{};
 	};
 }
 
-class ReservedSessionReleaseTest : public ::testing::TestWithParam<DISCONNECT_REASON>
+class SessionReleaseTest : public ::testing::Test
 {
 protected:
+	using FinalizeResult = MultiSocketRUDPCoreTestAccess::FinalizeResult;
+
 	void SetUp() override
 	{
 		releaseInitialized = MultiSocketRUDPCoreTestAccess::InitializeSessionRelease(core);
@@ -47,6 +79,211 @@ protected:
 
 	MultiSocketRUDPCore core{ L"", L"" };
 	bool releaseInitialized{};
+};
+
+namespace
+{
+	bool WaitForRelease(const auto& predicate)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			if (predicate())
+			{
+				return true;
+			}
+			Sleep(1);
+		}
+		return predicate();
+	}
+}
+
+TEST_F(SessionReleaseTest, WorkerProcessesNewDisconnectWhileRetryWaitsForIO)
+{
+	auto& manager = MultiSocketRUDPCoreTestAccess::GetSessionManager(core);
+	auto* pending = static_cast<ManagerTestSession*>(manager.AcquireSession());
+	auto* other = static_cast<ManagerTestSession*>(manager.AcquireSession());
+	ASSERT_NE(pending, nullptr);
+	ASSERT_NE(other, nullptr);
+	RUDPSessionBehaviorAccess::SetConnected(*pending);
+	RUDPSessionBehaviorAccess::SetConnected(*other);
+	manager.IncrementConnectedCount();
+	manager.IncrementConnectedCount();
+	ASSERT_TRUE(MultiSocketRUDPCoreTestAccess::StartReleaseWorker(core));
+
+	// 첫 요청의 I/O 완료를 보류한 채 같은 워커가 새 요청을 반환하는지 확인합니다.
+	RUDPSessionBehaviorAccess::BeginIOCompletion(*pending);
+	pending->DoDisconnect(DISCONNECT_REASON::NORMAL);
+	EXPECT_TRUE(WaitForRelease([&] { return pending->disconnectedCalls == 1; }));
+	other->DoDisconnect(DISCONNECT_REASON::NORMAL);
+	EXPECT_TRUE(WaitForRelease([&] { return manager.GetAllDisconnectedCount() == 1; }));
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 1);
+	EXPECT_EQ(other->releasedCalls, 1);
+	EXPECT_EQ(pending->releasedCalls, 0);
+
+	RUDPSessionBehaviorAccess::CompleteIOCompletion(*pending);
+	ASSERT_TRUE(WaitForRelease([&] { return manager.GetAllDisconnectedCount() == 2; }));
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 2);
+	EXPECT_EQ(pending->disconnectedCalls, 1);
+	EXPECT_EQ(pending->releasedCalls, 1);
+	EXPECT_FALSE(core.GetFatalError().has_value());
+}
+
+TEST_F(SessionReleaseTest, WorkerContinuesBatchAfterFailedPoolReturn)
+{
+	auto& manager = MultiSocketRUDPCoreTestAccess::GetSessionManager(core);
+	auto* failed = static_cast<ManagerTestSession*>(manager.AcquireSession());
+	auto* other = static_cast<ManagerTestSession*>(manager.AcquireSession());
+	ASSERT_NE(failed, nullptr);
+	ASSERT_NE(other, nullptr);
+	RUDPSessionBehaviorAccess::SetConnected(*failed);
+	RUDPSessionBehaviorAccess::SetConnected(*other);
+	manager.IncrementConnectedCount();
+	manager.IncrementConnectedCount();
+	failed->invalidateStateOnRelease = true;
+	// 두 요청을 같은 배치에 넣어 첫 오류가 뒤의 정상 반환을 건너뛰지 않는지 확인합니다.
+	failed->DoDisconnect(DISCONNECT_REASON::BY_ERROR);
+	other->DoDisconnect(DISCONNECT_REASON::NORMAL);
+	ASSERT_TRUE(MultiSocketRUDPCoreTestAccess::StartReleaseWorker(core));
+
+	ASSERT_TRUE(WaitForRelease([&] { return manager.GetAllDisconnectedCount() == 1; }));
+	const auto error = core.GetFatalError();
+	ASSERT_TRUE(error.has_value());
+	EXPECT_EQ(error->code, SERVER_FATAL_ERROR_CODE::SESSION_POOL_RELEASE_FAILED);
+	EXPECT_EQ(error->sessionId, failed->GetSessionId());
+	EXPECT_EQ(error->releaseResult, SESSION_RELEASE_RESULT::INVALID_SESSION_STATE);
+	EXPECT_EQ(failed->releasedCalls, 1);
+	EXPECT_EQ(other->releasedCalls, 1);
+	EXPECT_EQ(other->GetSessionState(), SESSION_STATE::DISCONNECTED);
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 1);
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::AcquireSession(core), nullptr);
+}
+
+TEST_F(SessionReleaseTest, InvalidQueuedIdIsFatalInsteadOfCompleted)
+{
+	auto& manager = MultiSocketRUDPCoreTestAccess::GetSessionManager(core);
+	const SessionReleaseRequest invalid{ INVALID_SESSION_ID, 1 };
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, invalid), FinalizeResult::FATAL_ERROR);
+	const auto error = core.GetFatalError();
+	ASSERT_TRUE(error.has_value());
+	EXPECT_EQ(error->code, SERVER_FATAL_ERROR_CODE::SESSION_POOL_RELEASE_FAILED);
+	EXPECT_EQ(error->sessionId, invalid.sessionId);
+	EXPECT_EQ(error->releaseResult, SESSION_RELEASE_RESULT::INVALID_SESSION_ID);
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 2);
+	EXPECT_EQ(manager.AcquireSession(), nullptr);
+}
+
+TEST_F(SessionReleaseTest, DisconnectedOutsidePoolOnRetryIsFatal)
+{
+	auto& manager = MultiSocketRUDPCoreTestAccess::GetSessionManager(core);
+	auto* session = static_cast<ManagerTestSession*>(manager.AcquireSession());
+	ASSERT_NE(session, nullptr);
+	RUDPSessionBehaviorAccess::SetConnected(*session);
+	manager.IncrementConnectedCount();
+	auto& recvBuffer = RUDPSessionBehaviorAccess::GetRecvBuffer(*session);
+	recvBuffer.BeginRecvLogic();
+	session->DoDisconnect(DISCONNECT_REASON::NORMAL);
+	const auto requests = MultiSocketRUDPCoreTestAccess::TakeReleaseRequests(core);
+	ASSERT_EQ(requests.size(), 1u);
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, requests.front()), FinalizeResult::RETRY);
+	recvBuffer.CompleteRecvLogic();
+	session->SetStateMachineToDisconnect();
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, requests.front()), FinalizeResult::FATAL_ERROR);
+	const auto error = core.GetFatalError();
+	ASSERT_TRUE(error.has_value());
+	EXPECT_EQ(error->sessionId, session->GetSessionId());
+	EXPECT_EQ(error->releaseResult, SESSION_RELEASE_RESULT::INVALID_SESSION_STATE);
+	EXPECT_EQ(session->disconnectedCalls, 0);
+	EXPECT_EQ(session->releasedCalls, 0);
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 1);
+	EXPECT_EQ(manager.AcquireSession(), nullptr);
+}
+
+TEST_F(SessionReleaseTest, FailedCommitBlocksPoolBeforeCorePublishesError)
+{
+	auto& manager = MultiSocketRUDPCoreTestAccess::GetSessionManager(core);
+	auto* session = manager.AcquireSession();
+	ASSERT_NE(session, nullptr);
+	RUDPSessionBehaviorAccess::SetReleasing(*session);
+	const SessionReleaseRequest request{ session->GetSessionId(), session->GetSessionGeneration() };
+	RUDPSession* target = nullptr;
+	ASSERT_EQ(MultiSocketRUDPCoreTestAccess::ResolveReleaseRequest(manager, request, target), SESSION_RELEASE_RESULT::SUCCESS);
+	ASSERT_EQ(target, session);
+	session->SetStateMachineToDisconnect();
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeRelease(manager, request), SESSION_RELEASE_RESULT::INVALID_SESSION_STATE);
+	EXPECT_FALSE(core.GetFatalError().has_value());
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 1);
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::AcquireSession(core), nullptr);
+	EXPECT_EQ(manager.AcquireSession(), nullptr);
+}
+
+TEST_F(SessionReleaseTest, PoolReturnFailureReportsOnceAndBlocksNewSessions)
+{
+	auto& manager = MultiSocketRUDPCoreTestAccess::GetSessionManager(core);
+	auto* failed = static_cast<ManagerTestSession*>(MultiSocketRUDPCoreTestAccess::AcquireSession(core));
+	auto* other = static_cast<ManagerTestSession*>(MultiSocketRUDPCoreTestAccess::AcquireSession(core));
+	ASSERT_NE(failed, nullptr);
+	ASSERT_NE(other, nullptr);
+	RUDPSessionBehaviorAccess::SetConnected(*failed);
+	RUDPSessionBehaviorAccess::SetConnected(*other);
+	manager.IncrementConnectedCount();
+	manager.IncrementConnectedCount();
+	const auto sessionId = failed->GetSessionId();
+	const auto generation = failed->GetSessionGeneration();
+	std::vector<ServerFatalError> errors;
+	core.SetFatalErrorHandler([&errors](const ServerFatalError& error) { errors.push_back(error); });
+
+	// Force the real manager to reject the session after I/O cleanup and OnReleased.
+	failed->invalidateStateOnRelease = true;
+	failed->DoDisconnect(DISCONNECT_REASON::BY_ERROR);
+	other->DoDisconnect(DISCONNECT_REASON::NORMAL);
+	const auto requests = MultiSocketRUDPCoreTestAccess::TakeReleaseRequests(core);
+	ASSERT_EQ(requests.size(), 2u);
+	ASSERT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, requests[0]), FinalizeResult::FATAL_ERROR);
+	ASSERT_EQ(errors.size(), 1u);
+	EXPECT_EQ(errors.front().code, SERVER_FATAL_ERROR_CODE::SESSION_POOL_RELEASE_FAILED);
+	EXPECT_EQ(errors.front().sessionId, sessionId);
+	EXPECT_EQ(errors.front().releaseResult, SESSION_RELEASE_RESULT::INVALID_SESSION_STATE);
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 0);
+	EXPECT_EQ(failed->GetSessionGeneration(), generation);
+
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, requests[1]), FinalizeResult::COMPLETED);
+	EXPECT_EQ(other->releasedCalls, 1);
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 1);
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::AcquireSession(core), nullptr);
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 1);
+
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, requests[0]), FinalizeResult::FATAL_ERROR);
+	EXPECT_EQ(failed->disconnectedCalls, 1);
+	EXPECT_EQ(failed->releasedCalls, 1);
+	EXPECT_EQ(errors.size(), 1u);
+}
+
+TEST_F(SessionReleaseTest, PoolReturnFailureWithoutHandlerPreservesFirstFailure)
+{
+	auto* session = static_cast<ManagerTestSession*>(MultiSocketRUDPCoreTestAccess::AcquireSession(core));
+	ASSERT_NE(session, nullptr);
+	const auto sessionId = session->GetSessionId();
+	RUDPSessionBehaviorAccess::SetConnected(*session);
+	MultiSocketRUDPCoreTestAccess::GetSessionManager(core).IncrementConnectedCount();
+	session->invalidateStateOnRelease = true;
+	session->DoDisconnect(DISCONNECT_REASON::BY_ERROR);
+	const auto requests = MultiSocketRUDPCoreTestAccess::TakeReleaseRequests(core);
+	ASSERT_EQ(requests.size(), 1u);
+	ASSERT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, requests.front()), FinalizeResult::FATAL_ERROR);
+
+	MultiSocketRUDPCoreTestAccess::ReportFatalError(core,
+		{ SERVER_FATAL_ERROR_CODE::RECV_LOGIC_WAIT_FAILED, 1, ERROR_INVALID_HANDLE });
+	const auto error = core.GetFatalError();
+	ASSERT_TRUE(error.has_value());
+	EXPECT_EQ(error->code, SERVER_FATAL_ERROR_CODE::SESSION_POOL_RELEASE_FAILED);
+	EXPECT_EQ(error->sessionId, sessionId);
+	EXPECT_EQ(error->releaseResult, SESSION_RELEASE_RESULT::INVALID_SESSION_STATE);
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::AcquireSession(core), nullptr);
+}
+
+class ReservedSessionReleaseTest : public SessionReleaseTest, public ::testing::WithParamInterface<DISCONNECT_REASON>
+{
 };
 
 TEST_P(ReservedSessionReleaseTest, ReservationReleasePreservesConnectedUserAndSkipsCallbacks)
@@ -76,9 +313,11 @@ TEST_P(ReservedSessionReleaseTest, ReservationReleasePreservesConnectedUserAndSk
 	EXPECT_EQ(manager.GetUsingSession(sessionId), nullptr);
 	reserved->DoDisconnect(DISCONNECT_REASON::BY_RETRANSMISSION);
 	EXPECT_EQ(reserved->GetDisconnectedReason(), reason);
-	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::TakeReleaseSessionIds(core), std::vector<SessionIdType>{ sessionId });
-
-	ASSERT_TRUE(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, sessionId));
+	const auto original = MultiSocketRUDPCoreTestAccess::TakeReleaseRequests(core);
+	ASSERT_EQ(original.size(), 1u);
+	ASSERT_EQ(original.front().sessionId, sessionId);
+	ASSERT_EQ(original.front().generation, generation);
+	ASSERT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, original.front()), FinalizeResult::COMPLETED);
 	EXPECT_EQ(reserved->disconnectedCalls, 0);
 	EXPECT_EQ(reserved->releasedCalls, 0);
 	EXPECT_TRUE(connected->IsConnected());
@@ -94,15 +333,41 @@ TEST_P(ReservedSessionReleaseTest, ReservationReleasePreservesConnectedUserAndSk
 	// The same object must use normal release behavior after an actual connection.
 	RUDPSessionBehaviorAccess::SetConnected(*reserved);
 	manager.IncrementConnectedCount();
+	auto& recvBuffer = RUDPSessionBehaviorAccess::GetRecvBuffer(*reserved);
+	recvBuffer.BeginRecvLogic();
+	RUDPSessionBehaviorAccess::BeginIOCompletion(*reserved);
 	reserved->DoDisconnect(DISCONNECT_REASON::BY_ERROR);
 	ASSERT_EQ(reserved->GetSessionState(), SESSION_STATE::RELEASING);
-	std::ignore = MultiSocketRUDPCoreTestAccess::TakeReleaseSessionIds(core);
-	ASSERT_TRUE(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, sessionId));
+	const auto current = MultiSocketRUDPCoreTestAccess::TakeReleaseRequests(core);
+	ASSERT_EQ(current.size(), 1u);
+	ASSERT_NE(current.front().generation, original.front().generation);
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, current.front()), FinalizeResult::RETRY);
+	EXPECT_EQ(reserved->disconnectedCalls, 0);
+	EXPECT_EQ(reserved->releasedCalls, 0);
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 0);
+
+	recvBuffer.CompleteRecvLogic();
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, current.front()), FinalizeResult::RETRY);
+	EXPECT_EQ(reserved->disconnectedCalls, 1);
+	EXPECT_EQ(reserved->releasedCalls, 0);
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 0);
+
+	RUDPSessionBehaviorAccess::CompleteIOCompletion(*reserved);
+	// A delayed retry must not finalize the new occupant, even if it is also releasing.
+	MultiSocketRUDPCoreTestAccess::RequeueReleaseRequests(core, original);
+	const auto stale = MultiSocketRUDPCoreTestAccess::TakeReleaseRequests(core);
+	ASSERT_EQ(stale.size(), 1u);
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, stale.front()), FinalizeResult::COMPLETED);
+	EXPECT_EQ(reserved->releasedCalls, 0);
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 0);
+	ASSERT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, current.front()), FinalizeResult::COMPLETED);
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 1);
 	EXPECT_EQ(reserved->disconnectedCalls, 1);
 	EXPECT_EQ(reserved->releasedCalls, 1);
 	EXPECT_EQ(manager.GetNowSessionCount(), 1);
 	EXPECT_EQ(manager.GetAllDisconnectedCount(), 1u);
-	EXPECT_TRUE(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, sessionId));
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, current.front()), FinalizeResult::COMPLETED);
+	EXPECT_FALSE(core.GetFatalError().has_value());
 	EXPECT_EQ(reserved->disconnectedCalls, 1);
 	EXPECT_EQ(reserved->releasedCalls, 1);
 	EXPECT_EQ(manager.GetNowSessionCount(), 1);
@@ -166,25 +431,21 @@ TEST_F(RUDPSessionManagerTest, ConcurrentAcquireNeverReturnsDuplicateSession)
 	EXPECT_EQ(uniqueIds.size(), maxSessions);
 }
 
-// 주어진 세션 ID가 유효하지 않을 때 RUDPSessionManager의 ReleaseSession 메서드가 실패하는지 테스트합니다.
-// 세션이 해제되지 않으므로 GetUnusedSessionCount는 초기 maxSessions 값을 유지해야 합니다.
-// 실패 조건: ReleaseSession은 유효하지 않은 세션 ID에 대해 false를 반환합니다.
-// 상태 변화: GetUnusedSessionCount는 변경되지 않고 maxSessions와 동일하게 유지됩니다.
-TEST_F(RUDPSessionManagerTest, ReleaseSessionRejectsInvalidSessionId)
+TEST_F(RUDPSessionManagerTest, InvalidReleaseRequestBlocksPoolWithoutRemovingFreeSlots)
 {
 	constexpr unsigned short maxSessions = 2;
 	RUDPSessionManager manager{ maxSessions, core, delegate };
 	ASSERT_TRUE(manager.Initialize(1, [this](MultiSocketRUDPCore&) { return new ManagerTestSession(core); }));
 
-	EXPECT_FALSE(manager.ReleaseSession(maxSessions));
+	RUDPSession* target = nullptr;
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::ResolveReleaseRequest(manager, { maxSessions, 1 }, target),
+		SESSION_RELEASE_RESULT::INVALID_SESSION_ID);
+	EXPECT_EQ(target, nullptr);
 	EXPECT_EQ(manager.GetUnusedSessionCount(), maxSessions);
+	EXPECT_EQ(manager.AcquireSession(), nullptr);
 }
 
-// 세션이 해제 대기 중이 아닐 때 RUDPSessionManager의 ReleaseSession 메서드가 세션을 해제하지 못하는지 테스트합니다.
-// 세션을 획득한 후 ReleaseSession을 호출하면 실패해야 하며, 사용 중인 세션 수는 변경되지 않아야 합니다.
-// 실패 조건: ReleaseSession은 해제 대기 중이 아닌 세션 ID에 대해 false를 반환합니다.
-// 상태 변화: AcquireSession 호출 후 GetUnusedSessionCount는 0을 유지하며, ReleaseSession 호출에 의해 변경되지 않습니다.
-TEST_F(RUDPSessionManagerTest, ReleaseSessionRejectsSessionThatIsNotReleasing)
+TEST_F(RUDPSessionManagerTest, ResolveRejectsSessionThatIsNotReleasing)
 {
 	constexpr unsigned short maxSessions = 1;
 	RUDPSessionManager manager{ maxSessions, core, delegate };
@@ -193,7 +454,15 @@ TEST_F(RUDPSessionManagerTest, ReleaseSessionRejectsSessionThatIsNotReleasing)
 	auto* session = manager.AcquireSession();
 	ASSERT_NE(session, nullptr);
 
-	EXPECT_FALSE(manager.ReleaseSession(session->GetSessionId()));
+	const SessionReleaseRequest request{ session->GetSessionId(), session->GetSessionGeneration() };
+	RUDPSession* target = session;
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::ResolveReleaseRequest(manager, request, target),
+		SESSION_RELEASE_RESULT::INVALID_SESSION_STATE);
+	EXPECT_EQ(target, nullptr);
+	RUDPSessionBehaviorAccess::SetConnected(*session);
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::ResolveReleaseRequest(manager, request, target),
+		SESSION_RELEASE_RESULT::INVALID_SESSION_STATE);
+	EXPECT_TRUE(session->IsConnected());
 	EXPECT_EQ(manager.GetUnusedSessionCount(), 0);
 }
 
@@ -280,7 +549,12 @@ TEST_F(RUDPSessionManagerTest, ReleasingSessionReturnsToPoolAndIsReinitializedFo
 	const auto generation = session->GetSessionGeneration();
 	RUDPSessionBehaviorAccess::SetReleasing(*session);
 
-	ASSERT_TRUE(manager.ReleaseSession(sessionId));
+	ASSERT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeRelease(manager, { sessionId, generation }), SESSION_RELEASE_RESULT::SUCCESS);
+	RUDPSession* target = nullptr;
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::ResolveReleaseRequest(manager, { sessionId, generation }, target),
+		SESSION_RELEASE_RESULT::STALE_REQUEST);
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::ResolveReleaseRequest(manager, { sessionId, session->GetSessionGeneration() }, target),
+		SESSION_RELEASE_RESULT::ALREADY_RELEASED);
 	EXPECT_EQ(manager.GetUnusedSessionCount(), 1);
 	EXPECT_EQ(session->GetSessionState(), SESSION_STATE::DISCONNECTED);
 	EXPECT_GT(session->GetSessionGeneration(), generation);
@@ -484,41 +758,31 @@ TEST_F(RUDPSessionManagerTest, DisconnectCountDoesNotUnderflowWhenAlreadyZero)
 	EXPECT_EQ(manager.GetAllDisconnectedCount(), 0u);
 }
 
-TEST_F(RUDPSessionManagerTest, ConcurrentReleaseReturnsSessionToPoolExactlyOnce)
+TEST_F(SessionReleaseTest, ConcurrentDisconnectQueuesAndReturnsSessionExactlyOnce)
 {
-	RUDPSessionManager manager{ 1, core, delegate };
-	ASSERT_TRUE(manager.Initialize(1, [this](MultiSocketRUDPCore&)
-	{
-		return new ManagerTestSession(core);
-	}));
+	auto& manager = MultiSocketRUDPCoreTestAccess::GetSessionManager(core);
 	RUDPSession* session = manager.AcquireSession();
 	ASSERT_NE(session, nullptr);
-	RUDPSessionBehaviorAccess::SetReleasing(*session);
-	RUDPSessionBehaviorAccess::SetDisconnectedReason(*session, DISCONNECT_REASON::NORMAL);
+	RUDPSessionBehaviorAccess::SetConnected(*session);
 	manager.IncrementConnectedCount();
 
 	std::barrier startBarrier{ 3 };
-	std::array<bool, 2> releaseResults{};
-	std::array<std::jthread, 2> threads{
-		std::jthread([&]()
-		{
-			startBarrier.arrive_and_wait();
-			releaseResults[0] = manager.ReleaseSession(session->GetSessionId());
-		}),
-		std::jthread([&]()
-		{
-			startBarrier.arrive_and_wait();
-			releaseResults[1] = manager.ReleaseSession(session->GetSessionId());
-		})
+	auto disconnect = [&]()
+	{
+		startBarrier.arrive_and_wait();
+		session->DoDisconnect(DISCONNECT_REASON::NORMAL);
 	};
+	std::array threads{ std::jthread(disconnect), std::jthread(disconnect) };
 	startBarrier.arrive_and_wait();
 	for (auto& thread : threads)
 	{
 		thread.join();
 	}
 
-	EXPECT_NE(releaseResults[0], releaseResults[1]);
-	EXPECT_EQ(manager.GetUnusedSessionCount(), 1);
+	const auto requests = MultiSocketRUDPCoreTestAccess::TakeReleaseRequests(core);
+	ASSERT_EQ(requests.size(), 1u);
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::FinalizeSessionRelease(core, requests.front()), FinalizeResult::COMPLETED);
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 2);
 	EXPECT_EQ(manager.GetNowSessionCount(), 0);
 	EXPECT_EQ(manager.GetAllDisconnectedCount(), 1u);
 }

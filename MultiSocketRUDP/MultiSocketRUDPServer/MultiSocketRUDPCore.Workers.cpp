@@ -343,16 +343,16 @@ void MultiSocketRUDPCore::RunSessionReleaseThread(const std::stop_token& stopTok
 		{
 		case WAIT_OBJECT_0:
 		{
-			std::vector<SessionIdType> remainList;
-			for (const auto releaseSessionId : TakeReleaseSessionIds())
+			std::vector<SessionReleaseRequest> remainList;
+			for (const auto request : TakeReleaseRequests())
 			{
-				if (not TryFinalizeSessionRelease(releaseSessionId, now))
+				if (TryFinalizeSessionRelease(request, now) == SESSION_FINALIZE_RESULT::RETRY)
 				{
-					remainList.emplace_back(releaseSessionId);
+					remainList.push_back(request);
 				}
 			}
 
-			RequeueReleaseSessionIds(remainList);
+			RequeueReleaseRequests(remainList);
 		}
 
 		break;
@@ -374,31 +374,48 @@ void MultiSocketRUDPCore::RunSessionReleaseThread(const std::stop_token& stopTok
 	}
 }
 
-std::vector<SessionIdType> MultiSocketRUDPCore::TakeReleaseSessionIds()
+std::vector<SessionReleaseRequest> MultiSocketRUDPCore::TakeReleaseRequests()
 {
-	std::scoped_lock lock(releaseSessionIdListLock);
-	std::vector<SessionIdType> sessionIds(releaseSessionIdList.begin(), releaseSessionIdList.end());
-	releaseSessionIdList.clear();
-	return sessionIds;
+	std::scoped_lock lock(releaseRequestsLock);
+	std::vector<SessionReleaseRequest> requests(releaseRequests.begin(), releaseRequests.end());
+	releaseRequests.clear();
+	return requests;
 }
 
-bool MultiSocketRUDPCore::TryFinalizeSessionRelease(const SessionIdType sessionId, const unsigned long long now)
+MultiSocketRUDPCore::SESSION_FINALIZE_RESULT MultiSocketRUDPCore::TryFinalizeSessionRelease(
+	const SessionReleaseRequest request, const unsigned long long now)
 {
-	const auto releaseSession = GetReleasingSession(sessionId);
-	if (releaseSession == nullptr)
+	const auto sessionId = request.sessionId;
+	RUDPSession* releaseSession = nullptr;
+	auto result = sessionManager->ResolveReleaseRequest(request, releaseSession);
+	if (result == SESSION_RELEASE_RESULT::STALE_REQUEST || result == SESSION_RELEASE_RESULT::ALREADY_RELEASED)
 	{
-		return true;
+		return SESSION_FINALIZE_RESULT::COMPLETED;
 	}
 
-	releaseSession->BeginIOShutdown();
-	if (releaseSession->CanFinalizeIO())
+	if (result == SESSION_RELEASE_RESULT::SUCCESS)
 	{
-		releaseSession->Disconnect();
-		return true;
+		if (not releaseSession->TryFinalizeDisconnect())
+		{
+			LogSessionReleaseStall(*releaseSession, sessionId, now);
+			return SESSION_FINALIZE_RESULT::RETRY;
+		}
+
+		result = sessionManager->FinalizeRelease(request);
 	}
 
-	LogSessionReleaseStall(*releaseSession, sessionId, now);
-	return false;
+	if (result != SESSION_RELEASE_RESULT::SUCCESS)
+	{
+		LOG_ERROR(std::format("Session pool release failed. sessionId={}, generation={}, result={}",
+			sessionId, request.generation, static_cast<unsigned int>(result)));
+		ReportFatalError({ SERVER_FATAL_ERROR_CODE::SESSION_POOL_RELEASE_FAILED, 0, 0, sessionId, result });
+		return SESSION_FINALIZE_RESULT::FATAL_ERROR;
+	}
+
+	const auto log = Logger::MakeLogObject<ServerLog>();
+	log->logString = std::format("Session id {} is disconnected", sessionId);
+	Logger::GetInstance().WriteLog(log);
+	return SESSION_FINALIZE_RESULT::COMPLETED;
 }
 
 void MultiSocketRUDPCore::LogSessionReleaseStall(
@@ -422,19 +439,16 @@ void MultiSocketRUDPCore::LogSessionReleaseStall(
 	session.onSessionReleaseTime = now;
 }
 
-void MultiSocketRUDPCore::RequeueReleaseSessionIds(const std::vector<SessionIdType>& sessionIds)
+void MultiSocketRUDPCore::RequeueReleaseRequests(const std::vector<SessionReleaseRequest>& requests)
 {
-	if (sessionIds.empty())
+	if (requests.empty())
 	{
 		return;
 	}
 
 	Sleep(1);
-	std::scoped_lock lock(releaseSessionIdListLock);
-	for (const auto sessionId : sessionIds)
-	{
-		releaseSessionIdList.emplace_back(sessionId);
-	}
+	std::scoped_lock lock(releaseRequestsLock);
+	releaseRequests.insert(releaseRequests.end(), requests.begin(), requests.end());
 
 	SetEvent(sessionReleaseEventHandle);
 }
