@@ -392,13 +392,13 @@ void RUDPSessionBroker::HandleClientConnection(const PendingConnection& inConnec
 	const auto& rudpSessionIP = inConnection.rudpSessionIP;
 	const auto connectionId = inConnection.connectionId;
 	const auto queueMs = ElapsedMilliseconds(inConnection.acceptedAt);
-    const auto deadline = inConnection.acceptedAt + std::chrono::seconds(12);
+    const auto deadline = inConnection.acceptedAt + TLSHelper::BROKER_NEGOTIATION_TIMEOUT;
     if (std::chrono::steady_clock::now() >= deadline)
     { LogBrokerFailure(connectionId, "queue", "timeout", inConnection.acceptedAt); return; }
 	const auto traceDetails = inConnection.traceEnabled ? "; wan_trace=1" : "";
 	LogBrokerProgress(connectionId, "worker_started", queueMs, 0, traceDetails);
 	// Bound each blocking socket operation, including the initial TLS receive.
-	constexpr DWORD BROKER_IO_TIMEOUT_MS = 12000;
+	constexpr DWORD BROKER_IO_TIMEOUT_MS = static_cast<DWORD>(TLSHelper::BROKER_NEGOTIATION_TIMEOUT.count());
 	if (setsockopt(clientSocket, SOL_SOCKET, SO_RCVTIMEO,
 		reinterpret_cast<const char*>(&BROKER_IO_TIMEOUT_MS), sizeof(BROKER_IO_TIMEOUT_MS)) == SOCKET_ERROR ||
 		setsockopt(clientSocket, SOL_SOCKET, SO_SNDTIMEO,

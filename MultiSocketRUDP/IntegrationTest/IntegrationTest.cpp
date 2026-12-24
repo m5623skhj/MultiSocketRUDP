@@ -643,6 +643,9 @@ namespace
 		bool serverStarted{ false };
 	};
 
+	// Allow scheduling jitter, but less than the 3s delay before the incomplete record.
+	constexpr auto BROKER_CLOSE_TIMEOUT = TLSHelper::BROKER_NEGOTIATION_TIMEOUT + 2s;
+
 	class IdleBrokerConnection
 	{
 	public:
@@ -683,9 +686,22 @@ namespace
 
 		bool WaitForClose(const long timeoutSeconds) const
 		{
+			return WaitForCloseUntil(std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSeconds));
+		}
+
+		// All sockets in a batch share the same deadline, including time spent waiting on earlier sockets.
+		bool WaitForCloseUntil(const std::chrono::steady_clock::time_point deadline) const
+		{
+			const auto remaining = deadline - std::chrono::steady_clock::now();
+			if (remaining <= 0s)
+			{
+				return false;
+			}
+			const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(remaining);
+			const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(remaining - seconds);
+			timeval timeout{ static_cast<long>(seconds.count()), static_cast<long>(micros.count()) };
 			fd_set readable{};
 			FD_SET(clientSocket, &readable);
-			timeval timeout{ timeoutSeconds, 0 };
 			if (select(0, &readable, nullptr, nullptr, &timeout) != 1)
 			{
 				return false;
@@ -719,24 +735,27 @@ namespace
 		EXPECT_EQ(server->GetAllConnectedCount(), 0);
 		EXPECT_EQ(GetSessionStats().connectedCount.load(), 0);
 		IdleBrokerConnection legacyClient;
+		const auto deadline = std::chrono::steady_clock::now() + BROKER_CLOSE_TIMEOUT;
 		ASSERT_TRUE(legacyClient.Connect(optionFiles->brokerPort));
 		ASSERT_TRUE(legacyClient.CompleteTlsAndSendVersion(std::nullopt));
-		EXPECT_TRUE(legacyClient.WaitForClose(7));
+		EXPECT_TRUE(legacyClient.WaitForCloseUntil(deadline));
 		EXPECT_EQ(server->GetUnusedSessionCount(), unusedBefore);
 	}
 
 	TEST_F(IntegrationFixture, IdleAndIncompleteTlsConnectionsTimeOutAndWorkersAcceptNewClients)
 	{
 		std::array<IdleBrokerConnection, 4> idleClients;
+		const auto deadline = std::chrono::steady_clock::now() + BROKER_CLOSE_TIMEOUT;
 		for (auto& client : idleClients)
 		{
 			ASSERT_TRUE(client.Connect(optionFiles->brokerPort));
 		}
 		Sleep(3000);
 		ASSERT_TRUE(idleClients.front().SendIncompleteTlsRecord());
-		for (const auto& client : idleClients)
+		for (size_t clientIndex = 0; clientIndex < idleClients.size(); ++clientIndex)
 		{
-			EXPECT_TRUE(client.WaitForClose(3));
+			EXPECT_TRUE(idleClients[clientIndex].WaitForCloseUntil(deadline))
+				<< "clientIndex=" << clientIndex << ", timeoutMs=" << BROKER_CLOSE_TIMEOUT.count();
 		}
 		const auto result = RunClientScenario({ L"--scenario", L"connect" }, 45s);
 		EXPECT_TRUE(result.completed);
