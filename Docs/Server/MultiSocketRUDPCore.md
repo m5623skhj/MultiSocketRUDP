@@ -9,13 +9,13 @@
 
 ## 목차
 
-1. [서버 시작 — `StartServer`](#1-서버-시작--startserver)
-2. [서버 종료 — `StopServer`](#2-서버-종료--stopserver)
+1. [서버 시작 — `StartServer`](#1-서버-시작-startserver)
+2. [서버 종료 — `StopServer`](#2-서버-종료-stopserver)
 3. [함수 설명](#3-함수-설명)
 4. [콘텐츠 서버 API](#4-콘텐츠-서버-api)
-5. [내부 동작 — 패킷 전송 경로](#5-내부-동작--패킷-전송-경로)
-6. [내부 동작 — 세션 해제 경로](#6-내부-동작--세션-해제-경로)
-7. [내부 동작 — `InitReserveSession`](#7-내부-동작--initreservesession)
+5. [내부 동작 — 패킷 전송 경로](#5-내부-동작-패킷-전송-경로)
+6. [내부 동작 — 세션 해제 경로](#6-내부-동작-세션-해제-경로)
+7. [내부 동작 — `InitReserveSession`](#7-내부-동작-initreservesession)
 8. [옵션 파일 설정값 전체](#8-옵션-파일-설정값-전체)
 9. [멀티소켓 구조의 의미](#9-멀티소켓-구조의-의미)
 10. [의존 컴포넌트](#10-의존-컴포넌트)
@@ -329,9 +329,13 @@ unsigned int GetUnreliableQueueCapacity() const;
 - 완전히 해제된 세션을 세션 풀로 반환한다.
 - 사용자 코드가 직접 호출하는 API가 아니라 Session Release 흐름 내부 함수다.
 
-#### `void PushToDisconnectTargetSession(RUDPSession& session)`
-- RELEASE 대상 세션을 release queue에 넣고 Session Release Thread를 깨운다.
+#### `PushToDisconnectTargetSession`
 
+```cpp
+void PushToDisconnectTargetSession(RUDPSession& session);
+```
+
+RELEASE 대상 세션을 release queue에 넣고 Session Release Thread를 깨운다.
 #### `RUDPSession* AcquireSession() const`
 - 세션 매니저에서 재사용 가능한 세션을 하나 확보한다.
 - SessionBroker가 새 연결을 발급할 때 간접 호출된다.
