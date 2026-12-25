@@ -8,15 +8,15 @@
 
 ## 목차
 
-1. [설계 목적 — 풀 패턴](#1-설계-목적--풀-패턴)
-2. [초기화 — `Initialize`](#2-초기화--initialize)
-3. [세션 할당 — `AcquireSession`](#3-세션-할당--acquiresession)
-4. [세션 반환 — `ReleaseSession`](#4-세션-반환--releasesession)
+1. [설계 목적 — 풀 패턴](#1-설계-목적-풀-패턴)
+2. [초기화 — `Initialize`](#2-초기화-initialize)
+3. [세션 할당 — `AcquireSession`](#3-세션-할당-acquiresession)
+4. [세션 반환 — `ReleaseSession`](#4-세션-반환-releasesession)
 5. [함수 설명](#5-함수-설명)
 6. [세션 조회](#6-세션-조회)
 7. [연결 수 카운터](#7-연결-수-카운터)
-8. [종료 순서 — 세 단계 안전 정리](#8-종료-순서--세-단계-안전-정리)
-9. [이중 반환 방지 — `unusedSessionIdSet`](#9-이중-반환-방지--unusedsessionidset)
+8. [종료 순서 — 세 단계 안전 정리](#8-종료-순서-세-단계-안전-정리)
+9. [이중 반환 방지 — `unusedSessionIdSet`](#9-이중-반환-방지-unusedsessionidset)
 
 ---
 
@@ -213,11 +213,17 @@ void ClearAllSessions();
 - 연결 해제 시 현재/누적 통계를 갱신한다.
 - 해제 사유에 따라 retransmission 종료 카운트도 함께 반영한다.
 
-#### `void HeartbeatCheck(const unsigned long long now) const`
-- heartbeat 및 reserved timeout 관점에서 세션 상태를 점검한다.
+### `HeartbeatCheck`
 
----
+```cpp
+void HeartbeatCheck(const unsigned long long now) const;
+```
 
+모든 활성 세션에 대해 하트비트 검사를 수행한다. 연결된 세션에는 필요한 하트비트 패킷을 보내고 제한 시간을 넘긴 예약 세션은 중단한다.
+
+| 파라미터 | 타입 | 설명 |
+|----------|------|------|
+| `now` | `unsigned long long` | 현재 시각 (밀리초) |
 ## 6. 세션 조회
 
 ```cpp
