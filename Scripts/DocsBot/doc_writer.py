@@ -325,8 +325,8 @@ def _find_related_docs_line(lines) -> int | None:
 
 def _heading_to_anchor(heading: str) -> str:
     anchor = heading.lower()
-    anchor = re.sub(r"[^\w\s가-힣-]", "", anchor)
-    anchor = re.sub(r"\s+", "-", anchor.strip())
+    anchor = re.sub(r"[^\w 가-힣-]", "", anchor)
+    anchor = anchor.strip().replace(" ", "-")
     return anchor
 
 def _find_matching_section(sections, target_heading) -> DocSection | None:
