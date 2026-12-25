@@ -8,15 +8,15 @@
 
 ## 목차
 
-1. [설계 목적 — 풀 패턴](#1-설계-목적-풀-패턴)
-2. [초기화 — `Initialize`](#2-초기화-initialize)
-3. [세션 할당 — `AcquireSession`](#3-세션-할당-acquiresession)
-4. [세션 반환 — `ReleaseSession`](#4-세션-반환-releasesession)
+1. [설계 목적 — 풀 패턴](#1-설계-목적--풀-패턴)
+2. [초기화 — `Initialize`](#2-초기화--initialize)
+3. [세션 할당 — `AcquireSession`](#3-세션-할당--acquiresession)
+4. [세션 반환 — `ReleaseSession`](#4-세션-반환--releasesession)
 5. [함수 설명](#5-함수-설명)
 6. [세션 조회](#6-세션-조회)
 7. [연결 수 카운터](#7-연결-수-카운터)
-8. [종료 순서 — 세 단계 안전 정리](#8-종료-순서-세-단계-안전-정리)
-9. [이중 반환 방지 — `unusedSessionIdSet`](#9-이중-반환-방지-unusedsessionidset)
+8. [종료 순서 — 세 단계 안전 정리](#8-종료-순서--세-단계-안전-정리)
+9. [이중 반환 방지 — `unusedSessionIdSet`](#9-이중-반환-방지--unusedsessionidset)
 
 ---
 
