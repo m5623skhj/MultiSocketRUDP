@@ -35,6 +35,8 @@ bool StartServer(
 );
 ```
 
+팩토리는 인자로 받은 Core를 세션 생성자에 그대로 전달해야 한다. `CreateSessionPool()`은 세션 ID를 할당하기 전에 `IsOwnedByCore()`로 참조 대상을 비교한다. 다른 Core에 연결된 세션이 있으면 이번에 생성한 세션을 모두 정리하고 초기화에 실패한다.
+
 ### 파라미터 상세
 
 | 파라미터 | 타입 | 설명 |
@@ -66,30 +68,29 @@ using SessionFactoryFunc = std::function<RUDPSession*(MultiSocketRUDPCore&)>;
 2. ReadOptionFile(coreOptionFilePath, sessionBrokerOptionFilePath)
    └─ g_Paser.GetValue_*() 로 INI 파싱 → 멤버 변수 설정
 
-3. MultiSocketRUDPCoreFunctionDelegate::Instance().Init(*this)
-   └─ 전역 함수 위임자 초기화 (RUDPSession → Core 호출 브릿지)
-
-4. InitNetwork()
+3. InitNetwork()
    ├─ WSAStartup(MAKEWORD(2,2))
    └─ RUDPSession::SetMaximumPacketHoldingQueueSize(maxHoldingPacketQueueSize)
 
-5. sessionManager = make_unique<RUDPSessionManager>(numOfSockets, *this, sessionDelegate)
-6. sessionManager->Initialize(numOfWorkerThread, move(factoryFunc))
+4. sessionManager = make_unique<RUDPSessionManager>(numOfSockets, *this, sessionDelegate)
+5. sessionManager->Initialize(numOfWorkerThread, move(factoryFunc))
    └─ for i in 0..numOfSockets:
-        session = factoryFunc(*this)         ← 콘텐츠 팩토리 호출
+        session = sessionFactory(core)      ← 세션 매니저가 팩토리 호출
+        RUDPSessionFunctionDelegate::IsOwnedByCore(*session, core)
+                                            ← 소유 Core 불일치 시 초기화 중단
         SetSessionId(session, i)
         SetThreadId(session, i % N)          ← RIO 완료 큐 분산
         sessionList.push_back(session)
         unusedSessionIdList.push_back(i)
 
-7. InitRIO()
+6. InitRIO()
    ├─ rioManager = make_unique<RIOManager>(sessionDelegate)
-   ├─ ioHandler = make_unique<RUDPIOHandler>(...)
+   ├─ ioHandler = make_unique<RUDPIOHandler>(*this, *rioManager, ...)
    └─ rioManager->Initialize(numOfSockets, numOfWorkerThread)
         └─ LoadRIOFunctionTable() (WSAIoctl WSAID_MULTIPLE_RIO)
         └─ for i in 0..N: RIOCreateCompletionQueue(ceil(numOfSockets/N) * (RECV_OUTSTANDING_COUNT + 1))
 
-8. RunAllThreads()
+7. RunAllThreads()
    ├─ recvLogicThreadEventStopHandle = CreateEvent(manual, FALSE)
    ├─ sessionReleaseStopEventHandle  = CreateEvent(manual, FALSE)
    ├─ sessionReleaseEventHandle      = CreateEvent(auto,   FALSE)
@@ -111,7 +112,7 @@ using SessionFactoryFunc = std::function<RUDPSession*(MultiSocketRUDPCore&)>;
    │
    ├─ Sleep(1000)    ← 모든 스레드 안정화 대기
    │
-   └─ sessionBroker = make_unique<RUDPSessionBroker>(...)
+   └─ sessionBroker = make_unique<RUDPSessionBroker>(*this, sessionDelegate, ...)
       sessionBroker->Start(sessionBrokerPort, coreServerIp)
       └─ TCP 소켓 bind + listen + accept 스레드 시작
          TLS 워커 스레드 4개 시작
@@ -269,38 +270,6 @@ void StopServer();
 #### `unsigned int GetAllDisconnectedByRetransmissionCount() const`
 - 재전송 한도 초과로 종료된 누적 세션 수를 반환한다.
 
-#### `SendPacket`
-
-```cpp
-bool SendPacket(SendPacketInfo* sendPacketInfo) const override;
-```
-
-- 세션이 조립한 `SendPacketInfo`를 IO 계층으로 전달해 실제 송신을 시작한다.
-### `SendPacket`
-
-```cpp
-bool SendPacket(SendPacketInfo* sendPacketInfo) const override;
-```
-
-`SendPacketInfo`를 사용하여 패킷 전송을 수행한다.
-
-| 파라미터 | 타입 | 설명 |
-|----------|------|------|
-| `sendPacketInfo` | `SendPacketInfo*` | 전송할 패킷 정보 |
-
-| 반환값 | 조건 |
-|--------|------|
-| `true` | 전송 성공 |
-| `false` | 전송 실패 |
-
-#### `void MarkSendPacketInfoErased(SendPacketInfo* eraseTarget, ThreadIdType threadId)`
-- ACK 수신 후 특정 `SendPacketInfo`를 erased 상태로 표시한다.
-- 대상 thread의 `RetransmissionScheduler`가 존재하면 scheduler lock 안에서 `isErasedPacketInfo`를 설정한다.
-- heap에 이미 들어간 entry는 즉시 제거하지 않고, 재전송 스레드가 pop할 때 stale entry로 폐기한다.
-#### `RIO_EXTENSION_FUNCTION_TABLE GetRIOFunctionTable() const`
-- 초기화된 RIO 함수 테이블을 반환한다.
-- 세션 RIO 초기화에서 사용된다.
-
 #### `static WORD GetPayloadLength(const NetBuffer& buffer)`
 - `NetBuffer` 헤더에서 payload 길이를 추출한다.
 - 패킷 형식 검증이나 디버깅 시 유용한 정적 유틸이다.
@@ -325,9 +294,16 @@ unsigned int GetUnreliableQueueCapacity() const;
 
 ### 비공개 함수
 
-#### `void DisconnectSession(SessionIdType disconnectTargetSessionId) const`
-- 완전히 해제된 세션을 세션 풀로 반환한다.
-- 사용자 코드가 직접 호출하는 API가 아니라 Session Release 흐름 내부 함수다.
+#### `virtual bool SendPacket(SendPacketInfo* sendPacketInfo) const`
+- 세션에서 `SessionCoreAccess`를 통해 호출한다. 송신 큐에 별도 참조를 등록하고 IO 핸들러에 송신을 요청한다. 반환값은 상대방의 수신 확인을 의미하지 않는다.
+
+#### `void MarkSendPacketInfoErased(SendPacketInfo* eraseTarget, ThreadIdType threadId)`
+- ACK 수신 후 특정 `SendPacketInfo`를 erased 상태로 표시한다.
+- 대상 thread의 `RetransmissionScheduler`가 존재하면 scheduler lock 안에서 `isErasedPacketInfo`를 설정한다.
+- heap에 이미 들어간 entry는 즉시 제거하지 않고, 재전송 스레드가 pop할 때 stale entry로 폐기한다.
+
+#### `RIO_EXTENSION_FUNCTION_TABLE GetRIOFunctionTable() const`
+- 세션이 RIO 자원을 정리할 때 `SessionCoreAccess`를 통해 조회한다.
 
 #### `PushToDisconnectTargetSession`
 
@@ -344,17 +320,6 @@ RELEASE 대상 세션을 release queue에 넣고 Session Release Thread를 깨�
 - RESERVED 또는 CONNECTED 상태 세션을 조회한다.
 - 반환 직후 상태가 바뀔 수 있으므로 즉시 검증 후 사용해야 한다.
 
-#### `GetReleasingSession`
-
-```cpp
-[[nodiscard]]
-inline RUDPSession* GetReleasingSession(SessionIdType sessionId) const;
-```
-
-두 해제 상태(`RELEASING`, `RELEASING_BY_ABORT_RESERVED`)의 세션을 조회한다.
-Session Release Thread 내부 로직에서 사용된다.
-
-반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
 #### `CONNECT_RESULT_CODE InitReserveSession(OUT RUDPSession& session) const`
 - 세션 소켓 생성, 세션 RIO 초기화, 첫 `DoRecv()` 등록, RESERVED 상태 전이를 수행한다.
 - SessionBroker가 새 세션을 발급할 때 호출된다.
@@ -417,38 +382,7 @@ std::thread monitorThread([&]() {
 
 ### 세션 접근
 
-`GetUsingSession()`과 `GetReleasingSession()`은 현재 `private` 함수다. 콘텐츠 서버 코드는 세션을 직접 조회하지 않고, 보유한 세션 참조와 공개 송신 API를 사용해야 한다.
-
-### 특정 세션 강제 종료 (내부 API — `private`)
-
-```cpp
-// private: 외부에서 직접 호출 불가
-// session->DoDisconnect(reason) 을 호출하면 Session Release Thread가 자동 처리
-void DisconnectSession(SessionIdType disconnectTargetSessionId) const;
-```
-
-```cpp
-// 내부 구현
-void MultiSocketRUDPCore::DisconnectSession(SessionIdType id) const {
-    if (!sessionManager->ReleaseSession(id)) return;
-    // → 세션이 두 해제 상태 중 하나인지 확인
-    // → unusedSessionIdList에 반환
-
-    LOG_INFO(std::format("Session {} disconnected", id));
-}
-```
-
-> **외부에서 직접 호출할 수 없다.** `DisconnectSession`은 `private` 멤버이며,  
-> `session->DoDisconnect(reason)`을 호출하면 Session Release Thread가  
-> 내부적으로 이 함수를 자동 호출한다.
-
-### RIO 함수 테이블 접근
-
-```cpp
-RIO_EXTENSION_FUNCTION_TABLE GetRIOFunctionTable() const;
-// → rioManager->GetRIOFunctionTable()
-// → 세션 내 RIO 컨텍스트 초기화 시 사용
-```
+콘텐츠 코드는 보유한 세션 참조로 `SendPacket()` 또는 `DoDisconnect(reason)`을 호출한다. Core의 송신 큐, RIO 함수 테이블, 세션 풀은 내부에서 관리한다.
 
 ---
 
@@ -463,6 +397,7 @@ RIO_EXTENSION_FUNCTION_TABLE GetRIOFunctionTable() const;
     ↓
 [내부] RUDPSession::SendPacketImmediate()
     ↓ AES-GCM EncodePacket
+    ↓ SessionCoreAccess::SendPacket(core, sendPacketInfo)
 [코어] MultiSocketRUDPCore::SendPacket(SendPacketInfo*)
     ↓ refCount++, SendContext 큐에 삽입
 [IO 핸들러] RUDPIOHandler::DoSend(session, threadId)
@@ -481,34 +416,26 @@ RIO_EXTENSION_FUNCTION_TABLE GetRIOFunctionTable() const;
 ## 6. 내부 동작 — 세션 해제 경로
 
 ```
-[어디서든] session->DoDisconnect()
-    ↓ TryTransitionToReleasing() CAS
-    ↓ PushToDisconnectTargetSession(session)
-         ↓ releaseSessionIdListLock으로 종료 사유와 큐 등록 동기화
-         ↓ releaseSessionIdList.push_back(sessionId)
-         ↓ SetEvent(sessionReleaseEventHandle)
+[세션] DoDisconnect(reason) 또는 AbortReservedSession()
+    ↓ 해제 상태로 전이 후 종료 사유 기록
+    ↓ SessionCoreAccess::PushToDisconnectTargetSession(core, *this)
+    ↓ releaseRequestsLock 아래 {sessionId, generation} 등록 및 이벤트 신호
 
-[Session Release Thread] WaitForMultipleObjects
-    ↓ GetReleasingSession(id) → 세션 획득
-    ↓
-    ├─ recv logic quiescence 뒤 BeginIOShutdown() → OnDisconnected(), socket close-only
-    ├─ send I/O / outstandingRecvIo / pendingRecvLogic / activeIOCompletions 남음? → remainList 재시도
-    └─ 안전 확인 완료 → session->Disconnect()
-            ↓ FinalizeRIOCleanup() (drain 이후 deregister)
-            ↓ ForEachAndClearSendPacketInfoMap → MarkSendPacketInfoErased 후 Free
-            ↓ OnReleased() 콘텐츠 훅
-            ↓ DisconnectSession(id)
-                 ↓ RUDPSessionManager::ReleaseSession(id)
-                      ↓ InitializeSession() / stateMachine.SetDisconnected()
-                      ↓ unusedSessionIdList.push_back(id)
-                      ↓ connectedUserCount--
+[Session Release Thread] TryFinalizeSessionRelease(request, now)
+    ↓ ResolveReleaseRequest()로 세션 ID, 세대 및 상태 확인
+    ↓ TryFinalizeDisconnect()에서 소켓 종료 및 미완료 IO 확인
+    ├─ 처리 중인 작업이 남으면 해제 요청 재시도
+    └─ 정리 가능하면 RIO 자원과 송신 정보 정리
+         ↓ 일반 연결은 OnReleased() 호출
+         ↓ RUDPSessionManager::FinalizeRelease(request)
+         ↓ 세션 재초기화 및 풀 반환, 일반 연결의 카운터 갱신
 ```
 
 ---
 
 ## 7. 내부 동작 — `InitReserveSession`
 
-`RUDPSessionBroker`가 새 클라이언트를 위해 호출:
+`RUDPSessionBroker`는 `BrokerCoreAccess::AcquireSession(core)`로 세션을 확보하고, 상태를 확인한 뒤 `BrokerCoreAccess::InitReserveSession(core, session)`을 호출한다.
 
 ```cpp
 [[nodiscard]]
@@ -671,9 +598,6 @@ MultiSocketRUDPCore
  ├── RUDPSessionFunctionDelegate          ← ISessionDelegate 구현체
  │    └─ RUDPSession private 멤버에 접근하는 브릿지
  │
- ├── MultiSocketRUDPCoreFunctionDelegate  ← 싱글톤 함수 위임자
- │    └─ RUDPSession → Core 역방향 호출 (friend 없이)
- │
  ├── CTLSMemoryPool<IOContext>            ← Send IOContext TLS 풀
  ├── CTLSMemoryPool<RecvIOCompletedContext> ← Recv 완료 컨텍스트 TLS 풀
  │
@@ -683,36 +607,28 @@ MultiSocketRUDPCore
  │    ├── priority_queue<RetransmissionHeapEntry> heap
  │    ├── HANDLE timerHandle
  │    └── HANDLE wakeEventHandle
- └── list<SessionIdType> releaseSessionIdList
+ └── list<SessionReleaseRequest> releaseRequests
 ```
 
-### `MultiSocketRUDPCoreFunctionDelegate` 의 역할
+### 역할별 Core 접근 권한
 
-`RUDPSession`이 `MultiSocketRUDPCore`의 메서드를 호출해야 하는 경우,  
-순환 의존성 없이 friend를 남용하지 않으면서 호출하기 위한 싱글톤 브릿지:
+[CoreAccess.h](../../MultiSocketRUDP/MultiSocketRUDPServer/CoreAccess.h)의 각 클래스는 한 역할에만 `friend` 권한을 준다. 호출자는 자신이 보유한 Core 참조를 `private static` 함수의 첫 인자로 전달한다. 세 클래스는 Core 포인터를 저장하지 않는다.
 
-```cpp
-// RUDPSession.cpp 내부
-void RUDPSession::DoDisconnect() {
-    // ...
-    MultiSocketRUDPCoreFunctionDelegate::PushToDisconnectTargetSession(*this);
-    //  → Instance().core->PushToDisconnectTargetSession(*this)
-}
-```
+| 호출자 | 접근 클래스 | 허용 함수 |
+|---|---|---|
+| `RUDPSession` | `SessionCoreAccess` | `SendPacket`, `MarkSendPacketInfoErased`, `GetRIOFunctionTable`, `PushToDisconnectTargetSession` |
+| `RUDPIOHandler` | `IOCoreAccess` | `EnqueueContextResult` |
+| `RUDPSessionBroker` | `BrokerCoreAccess` | `AcquireSession`, `InitReserveSession` |
 
-```cpp
-// RUDPSessionBroker.cpp 내부
-RUDPSession* RUDPSessionBroker::ReserveSession(...) {
-    return MultiSocketRUDPCoreFunctionDelegate::AcquireSession();
-    //  → Instance().core->AcquireSession()
-}
-```
+x64 CoreTest 빌드에서는 [CoreAccessRoles.check.cpp](../../MultiSocketRUDP/CoreTest/CoreAccessRoles.check.cpp)를 구문 검사 전용으로 컴파일한다. 각 역할에서 자신의 접근 클래스 호출은 허용되고, 다른 두 접근 클래스와 Core의 비공개 함수 직접 호출은 거부되는지 대표 함수로 확인한다.
+
+Core별로 호출 대상이 구분되어도 `Ticker`와 세션의 최대 패킷 보관 개수는 프로세스에서 공유된다. 같은 프로세스에서 여러 서버의 동시 실행을 보장하지 않는다.
 
 ---
 
 ## 11. 치명 오류 통지 API
 
-코어는 `RIO_CORRUPT_CQ`, RecvLogic wait 실패, recv logic event signal 실패를 `ServerFatalError`로 저장하고 등록된 상위 레이어 callback에 전달한다. 코어 자체가 새 프로세스를 실행하거나 `StopServer()`를 자동 호출하지는 않는다.
+코어는 `RIO_CORRUPT_CQ`, RecvLogic wait 실패, recv logic event signal 실패, 세션 풀 반환 실패를 `ServerFatalError`로 저장하고 등록된 상위 레이어 callback에 전달한다. 코어 자체가 새 프로세스를 실행하거나 `StopServer()`를 자동 호출하지는 않는다.
 
 callback은 worker thread에서 호출된다. callback 안에서 `StopServer()`를 동기 호출하면 자기 worker join 또는 끝나지 않는 I/O drain을 기다릴 수 있다. callback은 오류를 제어 스레드에 전달하고, 실제 재시작은 외부 supervisor가 수행해야 한다.
 

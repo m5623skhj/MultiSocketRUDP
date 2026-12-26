@@ -78,7 +78,7 @@ private:
 	RUDPSession* ReserveSession(OUT NetBuffer& sendBuffer, const std::string& rudpServerIP,
 		std::uint64_t inConnectionId, bool inTraceEnabled) const;
 	[[nodiscard]]
-	static CONNECT_RESULT_CODE InitReserveSession(OUT RUDPSession& session);
+	CONNECT_RESULT_CODE InitReserveSession(OUT RUDPSession& session) const;
 
 private:
 	[[nodiscard]]

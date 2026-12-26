@@ -3,6 +3,8 @@
 
 #include "RUDPIOHandler.h"
 #include "MultiSocketRUDPCore.h"
+#include "MultiSocketRUDPCoreTestAccess.h"
+#include "../Common/etc/UtilFunc.h"
 #include "IOContext.h"
 #include "SendPacketInfo.h"
 #include "RetransmissionScheduler.h"
@@ -30,16 +32,8 @@ public:
 //
 // 테스트 가능 범위:
 //   [가능] IOCompleted — null context, OP_ERROR
-//   [가능] IOCompleted OP_SEND — SendIOCompleted 경로
-//          (SendIOCompleted는 EnqueueContextResult 를 호출하지 않으므로 안전)
-//   [불가] IOCompleted OP_RECV 성공 경로
-//          RecvIOCompleted 내부에서
-//          MultiSocketRUDPCoreFunctionDelegate::EnqueueContextResult()를 호출하며
-//          이 함수는 assert(core != nullptr)를 통과해야 하는데
-//          단위 테스트 환경에서 core 싱글톤이 초기화되지 않으므로 crash.
-//   [불가] IOCompleted OP_RECV/OP_SEND + null session
-//          RecvIOCompleted/SendIOCompleted 가 false 반환 시
-//          IOCompleted 내부에서 context->session->DoDisconnect() 호출 → crash.
+//   [가능] IOCompleted OP_SEND 및 OP_RECV — 주입한 Core의 수신 큐 전달과 재게시 확인
+//   [가능] IOCompleted OP_RECV/OP_SEND + null session — 잘못된 완료 거부
 //   [가능] DoRecv — 각 guard 분기 (context null, 소켓 invalid, RIOReceiveEx 실패/성공)
 //   [가능] DoSend — NothingToSend / IO_SENDING CAS 실패 / 빈 큐 경로
 //
@@ -63,6 +57,7 @@ protected:
         retransmissionSchedulers.push_back(std::move(scheduler));
 
         handler = std::make_unique<RUDPIOHandler>(
+            coreStub,
             mockRIO,
             mockDelegate,
             contextPool,
@@ -100,11 +95,10 @@ protected:
 
     std::vector<std::unique_ptr<RetransmissionScheduler>> retransmissionSchedulers;
 
-    std::unique_ptr<RUDPIOHandler> handler;
-
     // MultiSocketRUDPCore: StartServer() 없이 생성자만 호출 → 네트워크 미초기화
     MultiSocketRUDPCore coreStub{ L"", L"" };
     TestSession         session{ coreStub };
+    std::unique_ptr<RUDPIOHandler> handler;
 
     // ── 헬퍼 ────────────────────────────────────────────────
 
@@ -192,7 +186,7 @@ TEST_F(RUDPIOHandlerTest, Handler_CreateAndDestroy_NoCrash)
 
     EXPECT_NO_THROW({
         RUDPIOHandler localHandler(
-            localRIO, localDelegate, localPool,
+            coreStub, localRIO, localDelegate, localPool,
             localSchedulers,
             MAX_HOLDING_SIZE, RETRANSMIT_MS);
         });
@@ -542,6 +536,32 @@ TEST_F(RUDPIOHandlerTest, DoRecv_Success_CapturesGenerationAndTracksOutstandingR
     ASSERT_TRUE(handler->DoRecv(session));
     EXPECT_EQ(mockDelegate.recvBufferContextReturn->ownerSessionGeneration, session.GetSessionGeneration());
     EXPECT_EQ(mockDelegate.dummyRecvBuffer.outstandingRecvIo.load(), 1u);
+}
+
+TEST_F(RUDPIOHandlerTest, IOCompleted_QueuesReceiveOnInjectedCoreAndRepostsSlot)
+{
+    ASSERT_TRUE(MultiSocketRUDPCoreTestAccess::InitializeRecvLogic(coreStub));
+    auto cleanup = Util::MakeScopeExit([this] { MultiSocketRUDPCoreTestAccess::CleanupSessionRelease(coreStub); });
+    SetupValidRecvContext();
+    mockRIO.rioReceiveExReturn = true;
+    auto& recvBuffer = mockDelegate.dummyRecvBuffer;
+    IOContext* context = mockDelegate.recvBufferContextReturn.get();
+    char frame[df_HEADER_SIZE]{};
+    context->recvDataBuffer = frame;
+
+    ASSERT_TRUE(handler->DoRecv(session));
+    ASSERT_TRUE(handler->IOCompleted(context, sizeof(frame), THREAD_ID));
+    EXPECT_EQ(mockRIO.rioReceiveExCallCount, 2);
+    EXPECT_EQ(recvBuffer.outstandingRecvIo.load(), 1u);
+    EXPECT_EQ(recvBuffer.pendingRecvLogic.load(), 1u);
+
+    // 재게시한 수신을 취소하고 패킷 해석 없이 동일 Core의 완료 큐를 비웁니다.
+    RUDPSessionBehaviorAccess::SetReleasing(session);
+    EXPECT_TRUE(handler->IOCompleted(context, 0, THREAD_ID, WSA_OPERATION_ABORTED));
+    MultiSocketRUDPCoreTestAccess::ProcessRecvQueue(coreStub);
+    EXPECT_EQ(recvBuffer.pendingRecvLogic.load(), 0u);
+    EXPECT_EQ(recvBuffer.outstandingRecvIo.load(), 0u);
+    EXPECT_EQ(recvBuffer.AcquireFreeRecvContext(), context);
 }
 
 // ------------------------------------------------------------

@@ -19,6 +19,7 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
+    <None Include="CoreAccessRoles.check.cpp" />
     <ClCompile Include="..\..\CoreTest\subhook\subhook.c" />
     <ClCompile Include="GoogleTest.cpp" />
     <ClCompile Include="GeneratedPacketPayloadTest.cpp" />
@@ -189,6 +190,11 @@
     </Link>
   </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="CheckCoreAccessRoles" BeforeTargets="ClCompile" DependsOnTargets="SetBuildDefaultEnvironmentVariables"
+          Condition="'$(Platform)'=='x64' and '$(DesignTimeBuild)'!='true'">
+    <CL Sources="CoreAccessRoles.check.cpp" TrackFileAccess="false" AdditionalOptions="/Zs /std:c++20 /permissive- /EHsc /DUNICODE /D_UNICODE"
+        AdditionalIncludeDirectories="$(ProjectDir)..\MultiSocketRUDPServer;$(ProjectDir)..\Logger;$(ProjectDir)..\..\external\CommonCode\Common;$(ProjectDir)..\..\external\CommonCode\Common\json-develop\include" />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

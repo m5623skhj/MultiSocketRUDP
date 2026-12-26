@@ -22,7 +22,6 @@
 struct SendPacketInfo;
 
 class RIOManager;
-class MultiSocketRUDPCoreFunctionDelegate;
 class RUDPThreadManager;
 class RUDPPacketProcessor;
 class RUDPIOHandler;
@@ -51,7 +50,9 @@ using ServerFatalErrorHandler = std::function<void(const ServerFatalError&)>;
 
 class MultiSocketRUDPCore
 {
-	friend MultiSocketRUDPCoreFunctionDelegate;
+	friend class SessionCoreAccess;
+	friend class IOCoreAccess;
+	friend class BrokerCoreAccess;
 	friend MultiSocketRUDPCoreTestAccess;
 
 private:
@@ -115,15 +116,6 @@ public:
 	[[nodiscard]]
 	unsigned int GetAllDisconnectedByRetransmissionCount() const;
 
-public:
-	// 송신 큐에 별도 참조를 등록하며 호출자가 보유한 참조는 유지합니다.
-	[[nodiscard]]
-	virtual bool SendPacket(SendPacketInfo* sendPacketInfo) const;
-	// 지정 스레드의 재전송 스케줄러 잠금 아래 패킷을 재전송 대상에서 제외합니다.
-	void MarkSendPacketInfoErased(OUT SendPacketInfo* eraseTarget, ThreadIdType threadId);
-	[[nodiscard]]
-	RIO_EXTENSION_FUNCTION_TABLE GetRIOFunctionTable() const;
-
 	// ----------------------------------------
 	// @brief NetBuffer에서 페이로드 길이를 추출합니다.
 	// @param buffer 페이로드 길이를 포함하는 NetBuffer 객체
@@ -154,6 +146,13 @@ public:
 	unsigned int GetUnreliableQueueCapacity() const { return unreliableQueueCapacity; }
 
 private:
+	// 송신 큐에 별도 참조를 등록하며 호출자가 보유한 참조는 유지합니다.
+	[[nodiscard]]
+	virtual bool SendPacket(SendPacketInfo* sendPacketInfo) const;
+	// 지정 스레드의 재전송 스케줄러 잠금 아래 패킷을 재전송 대상에서 제외합니다.
+	void MarkSendPacketInfoErased(OUT SendPacketInfo* eraseTarget, ThreadIdType threadId);
+	[[nodiscard]]
+	RIO_EXTENSION_FUNCTION_TABLE GetRIOFunctionTable() const;
 	void PushToDisconnectTargetSession(RUDPSession& session);
 	void StopLoggerThread();
 	// ----------------------------------------

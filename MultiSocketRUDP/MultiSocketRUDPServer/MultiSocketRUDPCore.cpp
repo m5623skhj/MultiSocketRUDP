@@ -4,7 +4,6 @@
 #include "LogExtension.h"
 #include "Logger.h"
 #include "Ticker.h"
-#include "MultiSocketRUDPCoreFunctionDelegate.h"
 #include "RIOManager.h"
 #include "RUDPSessionBroker.h"
 #include "SendPacketInfo.h"
@@ -124,7 +123,6 @@ bool MultiSocketRUDPCore::StartServer(const std::wstring& coreOptionFilePath, co
 		return false;
 	}
 
-	MultiSocketRUDPCoreFunctionDelegate::Instance().Init(*this);
 	if (not InitNetwork())
 	{
 		LOG_ERROR("InitNetwork failed");
@@ -142,7 +140,7 @@ bool MultiSocketRUDPCore::StartServer(const std::wstring& coreOptionFilePath, co
 
 	if (not sessionManager->Initialize(numOfWorkerThread, std::move(factoryFunc)))
 	{
-		LOG_ERROR("Session factory function is not set");
+		LOG_ERROR("Session manager initialization failed");
 		StopServer();
 		return false;
 	}
@@ -182,7 +180,6 @@ void MultiSocketRUDPCore::StopServer()
 	Ticker::GetInstance().Stop();
 
 	ClearAllSession();
-	MultiSocketRUDPCoreFunctionDelegate::Instance().Clear(*this);
 	StopLoggerThread();
 
 	WSACleanup();
@@ -458,7 +455,7 @@ bool MultiSocketRUDPCore::InitRIO()
 	do
 	{
 		rioManager = std::make_unique<RIOManager>(sessionDelegate);
-		ioHandler = std::make_unique<RUDPIOHandler>(*rioManager, sessionDelegate, contextPool, retransmissionSchedulers, maxHoldingPacketQueueSize, retransmissionMs,
+		ioHandler = std::make_unique<RUDPIOHandler>(*this, *rioManager, sessionDelegate, contextPool, retransmissionSchedulers, maxHoldingPacketQueueSize, retransmissionMs,
 			simulatedPacketLossPercent, simulatedPacketLossSeed);
 		if (rioManager == nullptr || ioHandler == nullptr)
 		{

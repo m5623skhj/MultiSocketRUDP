@@ -39,8 +39,8 @@ RUDPIOHandler
 
 ### 공개 함수
 
-#### `RUDPIOHandler(IRIOManager& inRioManager, ISessionDelegate& inSessionDelegate, CTLSMemoryPool<IOContext>& contextPool, std::vector<std::unique_ptr<RetransmissionScheduler>>& retransmissionSchedulers, BYTE inMaxHoldingPacketQueueSize, unsigned int inRetransmissionMs, unsigned int inSimulatedPacketLossPercent, int inSimulatedPacketLossSeed)`
-- RIO 매니저, 세션 delegate, IOContext 풀, 스레드별 재전송 scheduler를 주입받는다.
+#### `RUDPIOHandler(MultiSocketRUDPCore& inCore, IRIOManager& inRioManager, ISessionDelegate& inSessionDelegate, CTLSMemoryPool<IOContext>& contextPool, std::vector<std::unique_ptr<RetransmissionScheduler>>& retransmissionSchedulers, BYTE inMaxHoldingPacketQueueSize, unsigned int inRetransmissionMs, unsigned int inSimulatedPacketLossPercent, int inSimulatedPacketLossSeed)`
+- 생성 시 소유 Core, RIO 매니저, 세션 delegate, IOContext 풀과 스레드별 재전송 scheduler를 참조로 받는다. Core는 IO 핸들러보다 오래 유지되어야 한다.
 - 재전송 기본 주기와 테스트용 datagram 손실 시뮬레이션 설정도 생성 시점에 고정된다.
 
 #### `bool IOCompleted(IOContext* context, ULONG transferred, BYTE threadId, LONG status) const`
@@ -361,12 +361,11 @@ bool RUDPIOHandler::RecvIOCompleted(
 ```cpp
 {
     auto& session = *context->session;
-    auto& recvBuffer = sessionDelegate.GetRecvBuffer(session);
 
     // ① NetBuffer 할당 (메모리 풀, lock-free)
     NetBuffer* recvBuf = NetBuffer::Alloc();
     if (!recvBuf) {
-        recvBuffer.ReleaseRecvContext(context);
+        ReleaseRecvContext(context);
         return false;
     }
 
@@ -378,8 +377,11 @@ bool RUDPIOHandler::RecvIOCompleted(
     recvBuf->m_iWrite = static_cast<WORD>(bytesTransferred);
 
     // ③ logic queue에 버퍼 소유권, 주소, generation을 함께 전달
-    MultiSocketRUDPCoreFunctionDelegate::EnqueueContextResult(
-        context, recvBuf, threadId);
+    if (!IOCoreAccess::EnqueueContextResult(core, context, recvBuf, threadId)) {
+        NetBuffer::Free(recvBuf);
+        ReleaseRecvContext(context);
+        return false;
+    }
 
     // ④ slot과 outstandingRecvIo를 정리한 뒤 사용 가능한 receive를 다시 등록
     ReleaseRecvContext(context);
@@ -438,7 +440,7 @@ bool RUDPIOHandler::SendIOCompleted(
 
 SendPacket()
   → RegisterSendPacketInfo → send queue에 추가
-  → core.SendPacket() → DoSend(session, threadId)
+  → SessionCoreAccess::SendPacket(core, info) → DoSend(session, threadId)
        → CAS NONE→SENDING 성공
        → MakeSendStream (패킷 10개)
        → RefreshRetransmissionSendPacketInfo에서 데이터 패킷 schedule 등록

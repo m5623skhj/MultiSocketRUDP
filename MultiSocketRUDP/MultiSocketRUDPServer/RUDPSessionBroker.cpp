@@ -1,10 +1,9 @@
 #include "PreCompile.h"
 #include "RUDPSessionBroker.h"
 #include "RUDPSession.h"
-#include "MultiSocketRUDPCore.h"
+#include "CoreAccess.h"
 #include "LogExtension.h"
 #include "Logger.h"
-#include "MultiSocketRUDPCoreFunctionDelegate.h"
 #include "ISessionDelegate.h"
 #include "../Common/Crypto/CryptoHelper.h"
 #include "../Common/PacketCrypto/PacketCryptoHelper.h"
@@ -510,7 +509,7 @@ RUDPSession* RUDPSessionBroker::ReserveSession(OUT NetBuffer& sendBuffer, const 
 {
 	const auto started = std::chrono::steady_clock::now();
 	CONNECT_RESULT_CODE connectResultCode;
-	const auto session = MultiSocketRUDPCoreFunctionDelegate::AcquireSession();
+	const auto session = BrokerCoreAccess::AcquireSession(core);
 	do
 	{
 		if (session == nullptr)
@@ -570,7 +569,7 @@ RUDPSession* RUDPSessionBroker::ReserveSession(OUT NetBuffer& sendBuffer, const 
 	return session;
 }
 
-CONNECT_RESULT_CODE RUDPSessionBroker::InitReserveSession(OUT RUDPSession& session)
+CONNECT_RESULT_CODE RUDPSessionBroker::InitReserveSession(OUT RUDPSession& session) const
 {
 	if (session.IsConnected())
 	{
@@ -578,7 +577,7 @@ CONNECT_RESULT_CODE RUDPSessionBroker::InitReserveSession(OUT RUDPSession& sessi
 		return CONNECT_RESULT_CODE::ALREADY_CONNECTED_SESSION;
 	}
 
-	return MultiSocketRUDPCoreFunctionDelegate::InitReserveSession(session);
+	return BrokerCoreAccess::InitReserveSession(core, session);
 }
 
 bool RUDPSessionBroker::InitSessionCrypto(OUT RUDPSession& session) const

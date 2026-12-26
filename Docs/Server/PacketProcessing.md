@@ -107,12 +107,11 @@ struct RIORESULT {
 bool RUDPIOHandler::RecvIOCompleted(IOContext* context, ULONG transferred, BYTE threadId) const
 {
     auto& session = *context->session;
-    auto& recvBuffer = sessionDelegate.GetRecvBuffer(session);
 
     // ① 새 NetBuffer 할당 (메모리 풀에서, lock-free)
     NetBuffer* recvPacketBuffer = NetBuffer::Alloc();
     if (recvPacketBuffer == nullptr) {
-        recvBuffer.ReleaseRecvContext(context);
+        ReleaseRecvContext(context);
         return false;
     }
 
@@ -126,8 +125,11 @@ bool RUDPIOHandler::RecvIOCompleted(IOContext* context, ULONG transferred, BYTE 
     recvPacketBuffer->m_iWrite = static_cast<WORD>(transferred);
 
     // ③ NetBuffer 소유권과 generation을 완료 컨텍스트로 함께 전달
-    MultiSocketRUDPCoreFunctionDelegate::EnqueueContextResult(
-        context, recvPacketBuffer, threadId);
+    if (!IOCoreAccess::EnqueueContextResult(core, context, recvPacketBuffer, threadId)) {
+        NetBuffer::Free(recvPacketBuffer);
+        ReleaseRecvContext(context);
+        return false;
+    }
     // → pendingRecvLogic 증가
     // → recvIOCompletedContexts[threadId].Enqueue(completedContext)
     // → SetEvent(recvLogicThreadEventHandles[threadId])
@@ -330,7 +332,7 @@ case PACKET_TYPE::SEND_REPLY_TYPE:
     session.OnSendReply(recvPacket);
     // → FindAndEraseSendPacketInfo()
     // → flowManager.OnAckReceived()
-    // → core.MarkSendPacketInfoErased()
+    // → SessionCoreAccess::MarkSendPacketInfoErased(core, sendPacketInfo, threadId)
     // → TryGetRttSample() 성공 시 OnRttSample()
     // → SendPacketInfo::Free()
     // → TryFlushPendingQueue()

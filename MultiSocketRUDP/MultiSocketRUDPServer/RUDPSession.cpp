@@ -6,7 +6,7 @@
 #include "Logger.h"
 #include "MemoryTracer.h"
 #include "IOContext.h"
-#include "MultiSocketRUDPCoreFunctionDelegate.h"
+#include "CoreAccess.h"
 #include "SendPacketInfo.h"
 #include "../Common/PacketCrypto/PacketCryptoHelper.h"
 #include "../Common/etc/UtilFunc.h"
@@ -96,7 +96,7 @@ void RUDPSession::DoDisconnect(const DISCONNECT_REASON inDisconnectSession)
 		disconnectedReason = inDisconnectSession;
 	}
 
-	MultiSocketRUDPCoreFunctionDelegate::PushToDisconnectTargetSession(*this);
+	SessionCoreAccess::PushToDisconnectTargetSession(core, *this);
 }
 
 bool RUDPSession::TryFinalizeDisconnect()
@@ -114,7 +114,7 @@ bool RUDPSession::TryFinalizeDisconnect()
 	FinalizeRIOCleanup();
 	rioContext.GetSendContext().ForEachAndClearSendPacketInfoMap([this](SendPacketInfo* info)
 	{
-		core.MarkSendPacketInfoErased(info, threadId);
+		SessionCoreAccess::MarkSendPacketInfoErased(core, info, threadId);
 		SendPacketInfo::Free(info);
 	});
 
@@ -368,11 +368,11 @@ bool RUDPSession::SendPacketImmediate(
 	}
 
 	sendPacketInfo->wireBytes = static_cast<uint32_t>(buffer.m_iWrite);
-	if (not buffer.m_bIsEncoded || not core.SendPacket(sendPacketInfo))
+	if (not buffer.m_bIsEncoded || not SessionCoreAccess::SendPacket(core, sendPacketInfo))
 	{
 		if (sendPacketInfo->RequiresRetransmission())
 		{
-			core.MarkSendPacketInfoErased(sendPacketInfo, threadId);
+			SessionCoreAccess::MarkSendPacketInfoErased(core, sendPacketInfo, threadId);
 			rioContext.GetSendContext().EraseSendPacketInfo(inSendPacketSequence);
 			SendPacketInfo::Free(sendPacketInfo);
 		}
@@ -508,7 +508,7 @@ void RUDPSession::AbortReservedSession()
 		disconnectedReason = DISCONNECT_REASON::BY_ABORT_RESERVED;
 	}
 
-	MultiSocketRUDPCoreFunctionDelegate::PushToDisconnectTargetSession(*this);
+	SessionCoreAccess::PushToDisconnectTargetSession(core, *this);
 }
 
 void RUDPSession::CloseSocket()
@@ -563,7 +563,7 @@ void RUDPSession::CompleteIOCompletion()
 void RUDPSession::FinalizeRIOCleanup()
 {
 	assert(CanFinalizeIO());
-	rioContext.Cleanup(core.GetRIOFunctionTable());
+	rioContext.Cleanup(SessionCoreAccess::GetRIOFunctionTable(core));
 }
 
 bool RUDPSession::CanFinalizeIO()
@@ -807,13 +807,13 @@ void RUDPSession::OnSendReply(NetBuffer& recvPacket)
 	if (not sendPacketInfo->completion.compare_exchange_strong(expected, SendPacketInfo::Completion::Acknowledged,
 		std::memory_order_acq_rel))
 	{
-		core.MarkSendPacketInfoErased(sendPacketInfo, threadId);
+		SessionCoreAccess::MarkSendPacketInfoErased(core, sendPacketInfo, threadId);
 		SendPacketInfo::Free(sendPacketInfo);
 		return;
 	}
 
 	flowManager.OnAckReceived(packetSequence);
-	core.MarkSendPacketInfoErased(sendPacketInfo, threadId);
+	SessionCoreAccess::MarkSendPacketInfoErased(core, sendPacketInfo, threadId);
 	lastAcknowledgedSequence.store(packetSequence, std::memory_order_relaxed);
 	lastAcknowledgedAtTick.store(GetTickCount64(), std::memory_order_relaxed);
 	acknowledgedPacketCount.fetch_add(1, std::memory_order_relaxed);

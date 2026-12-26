@@ -6,13 +6,13 @@
 #include "RUDPSessionFunctionDelegate.h"
 #include "LogExtension.h"
 #include "IOContext.h"
-#include "MultiSocketRUDPCore.h"
-#include "MultiSocketRUDPCoreFunctionDelegate.h"
+#include "CoreAccess.h"
 #include "SendPacketInfo.h"
 #include "../Common/etc/UtilFunc.h"
 #include "../Common/PacketCrypto/PacketCryptoHelper.h"
 
-RUDPIOHandler::RUDPIOHandler(IRIOManager& inRioManager
+RUDPIOHandler::RUDPIOHandler(MultiSocketRUDPCore& inCore
+	, IRIOManager& inRioManager
 	, ISessionDelegate& inSessionDelegate
 	, CTLSMemoryPool<IOContext>& contextPool
 	, std::vector<std::unique_ptr<RetransmissionScheduler>>& retransmissionSchedulers
@@ -20,7 +20,8 @@ RUDPIOHandler::RUDPIOHandler(IRIOManager& inRioManager
 	, const unsigned int inRetransmissionMs
 	, const unsigned int inSimulatedPacketLossPercent
 	, const int inSimulatedPacketLossSeed)
-	: rioManager(inRioManager)
+	: core(inCore)
+	, rioManager(inRioManager)
 	, sessionDelegate(inSessionDelegate)
 	, contextPool(contextPool)
 	, retransmissionSchedulers(retransmissionSchedulers)
@@ -299,7 +300,7 @@ bool RUDPIOHandler::RecvIOCompleted(OUT IOContext* contextResult, const ULONG tr
 	}
 	buffer->m_iWrite = static_cast<WORD>(transferred);
 
-	if (not MultiSocketRUDPCoreFunctionDelegate::EnqueueContextResult(contextResult, buffer, threadId))
+	if (not IOCoreAccess::EnqueueContextResult(core, contextResult, buffer, threadId))
 	{
 		NetBuffer::Free(buffer);
 		ReleaseRecvContext(contextResult);

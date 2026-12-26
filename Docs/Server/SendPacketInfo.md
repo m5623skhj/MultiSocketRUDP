@@ -76,7 +76,7 @@ struct SendPacketInfo
 3. RequiresRetransmission()인 경우에만 InsertSendPacketInfo(sequence, info)
    - sendPacketInfoMap에 ACK 대기 항목으로 저장
    - map 참조를 위해 AddRefCount()
-4. core.SendPacket(info)
+4. SessionCoreAccess::SendPacket(core, info)
    - 세션 send queue 또는 reserved slot을 거쳐 DoSend에서 전송
 5. RUDPIOHandler::RefreshRetransmissionSendPacketInfo()
    - reply 또는 신뢰성 없는 패킷이면 schedule하지 않음
@@ -84,7 +84,7 @@ struct SendPacketInfo
    - heap entry 참조를 위해 AddRefCount()
 6. 신뢰 패킷은 ACK 수신
    - FindAndEraseSendPacketInfo(sequence)
-   - core.MarkSendPacketInfoErased(info, threadId)
+   - SessionCoreAccess::MarkSendPacketInfoErased(core, info, threadId)
    - SendPacketInfo::Free(info)
 7. 마지막 참조가 사라지면
    - NetBuffer::Free(buffer)
@@ -239,7 +239,7 @@ RUDPIOHandler
 RecvLogic Worker
   → ACK 수신
   → sendPacketInfoMap에서 제거
-  → core.MarkSendPacketInfoErased(info, threadId)
+  → SessionCoreAccess::MarkSendPacketInfoErased(core, info, threadId)
   → Free(info)
 
 Retransmission Thread

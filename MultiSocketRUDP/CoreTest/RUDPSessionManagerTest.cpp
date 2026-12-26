@@ -2,6 +2,8 @@
 #include <gtest/gtest.h>
 
 #include "MultiSocketRUDPCore.h"
+#include "CoreAccess.h"
+#include "../Common/etc/UtilFunc.h"
 #include "RUDPSessionFunctionDelegate.h"
 #include "RUDPSessionManager.h"
 #include "MockSessionDelegate.h"
@@ -15,10 +17,24 @@
 namespace
 {
 	template<typename T>
-	concept CanQueueDisconnect = requires(T& core, RUDPSession& session)
-	{
-		core.PushToDisconnectTargetSession(session);
-	};
+	concept ExposesCoreOperation =
+		requires(T& core) { core.SendPacket(nullptr); } ||
+		requires(T& core) { core.MarkSendPacketInfoErased(nullptr, 0); } ||
+		requires(T& core) { core.GetRIOFunctionTable(); } ||
+		requires(T& core, RUDPSession& session) { core.PushToDisconnectTargetSession(session); } ||
+		requires(T& core) { core.EnqueueContextResult(nullptr, nullptr, 0); } ||
+		requires(T& core) { core.AcquireSession(); } ||
+		requires(T& core, RUDPSession& session) { core.InitReserveSession(session); };
+
+	template<typename T>
+	concept ExposesAccessOperation =
+		requires(MultiSocketRUDPCore& core) { T::SendPacket(core, nullptr); } ||
+		requires(MultiSocketRUDPCore& core) { T::MarkSendPacketInfoErased(core, nullptr, 0); } ||
+		requires(MultiSocketRUDPCore& core) { T::GetRIOFunctionTable(core); } ||
+		requires(MultiSocketRUDPCore& core, RUDPSession& session) { T::PushToDisconnectTargetSession(core, session); } ||
+		requires(MultiSocketRUDPCore& core) { T::EnqueueContextResult(core, nullptr, nullptr, 0); } ||
+		requires(MultiSocketRUDPCore& core) { T::AcquireSession(core); } ||
+		requires(MultiSocketRUDPCore& core, RUDPSession& session) { T::InitReserveSession(core, session); };
 
 	template<typename T>
 	concept CanReleaseById = requires(T& manager, SessionIdType id) { manager.ReleaseSession(id); };
@@ -30,7 +46,10 @@ namespace
 	template<typename T>
 	concept CanFinalizeRelease = requires(T& manager, SessionReleaseRequest request) { manager.FinalizeRelease(request); };
 
-	static_assert(!CanQueueDisconnect<MultiSocketRUDPCore>);
+	static_assert(!ExposesCoreOperation<MultiSocketRUDPCore>);
+	static_assert(!ExposesAccessOperation<SessionCoreAccess>);
+	static_assert(!ExposesAccessOperation<IOCoreAccess>);
+	static_assert(!ExposesAccessOperation<BrokerCoreAccess>);
 	static_assert(!CanReleaseById<RUDPSessionManager>);
 	static_assert(!CanResolveRelease<RUDPSessionManager>);
 	static_assert(!CanFinalizeRelease<RUDPSessionManager>);
@@ -96,6 +115,25 @@ namespace
 		}
 		return predicate();
 	}
+}
+
+TEST_F(SessionReleaseTest, DisconnectRequestsStayWithTheirOwningCore)
+{
+	MultiSocketRUDPCore otherCore{ L"", L"" };
+	ASSERT_TRUE(MultiSocketRUDPCoreTestAccess::InitializeSessionRelease(otherCore));
+	auto cleanup = Util::MakeScopeExit([&] { MultiSocketRUDPCoreTestAccess::CleanupSessionRelease(otherCore); });
+	ManagerTestSession first(core);
+	ManagerTestSession second(otherCore);
+	RUDPSessionBehaviorAccess::SetSessionId(first, 0);
+	RUDPSessionBehaviorAccess::SetSessionId(second, 1);
+	RUDPSessionBehaviorAccess::SetConnected(first);
+	RUDPSessionBehaviorAccess::SetConnected(second);
+
+	first.DoDisconnect(DISCONNECT_REASON::NORMAL);
+	second.DoDisconnect(DISCONNECT_REASON::NORMAL);
+
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::TakeReleaseSessionIds(core), std::vector<SessionIdType>{ 0 });
+	EXPECT_EQ(MultiSocketRUDPCoreTestAccess::TakeReleaseSessionIds(otherCore), std::vector<SessionIdType>{ 1 });
 }
 
 TEST_F(SessionReleaseTest, WorkerProcessesNewDisconnectWhileRetryWaitsForIO)
@@ -705,6 +743,26 @@ TEST_F(RUDPSessionManagerTest, NullFactoryResultRollsBackPartialPoolAndAllowsRet
 		return new ManagerTestSession(core);
 	}));
 	EXPECT_EQ(retryFactoryCallCount, 3);
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 3);
+}
+
+TEST_F(RUDPSessionManagerTest, WrongCoreRollsBackPartialPoolAndAllowsRetry)
+{
+	MultiSocketRUDPCore otherCore{ L"", L"" };
+	RUDPSessionManager manager{ 3, core, delegate };
+	ManagerTestSession::destroyedCount.store(0);
+	int factoryCalls = 0;
+
+	ASSERT_FALSE(manager.Initialize(1, [&](MultiSocketRUDPCore& owner)
+	{
+		return new ManagerTestSession(++factoryCalls == 2 ? otherCore : owner);
+	}));
+	EXPECT_EQ(factoryCalls, 2);
+	EXPECT_EQ(ManagerTestSession::destroyedCount.load(), 2);
+	EXPECT_FALSE(manager.IsInitialized());
+	EXPECT_EQ(manager.GetUnusedSessionCount(), 0);
+
+	ASSERT_TRUE(manager.Initialize(1, [](MultiSocketRUDPCore& owner) { return new ManagerTestSession(owner); }));
 	EXPECT_EQ(manager.GetUnusedSessionCount(), 3);
 }
 
