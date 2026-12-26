@@ -3410,6 +3410,68 @@
           }
         }
       ]
+    },
+    {
+      "commitSha": "7b2cc2d55d3a594e79ed202a5cc60ba2227fdb23",
+      "commitSubject": "* RUDP Core 함수 위임 싱글톤 제거 및 역할별 접근 권한 분리",
+      "recordedAtUtc": "2026-12-26T18:11:49.6132413+00:00",
+      "serverBuild": "Release /O2",
+      "botTesterBuild": "Release / Optimize=true",
+      "ioWorkerSleepMode": "NO_USE_IO_WORKER_THREAD_SLEEP_FOR_FRAME",
+      "serverThreadCount": 1,
+      "environment": {
+        "operatingSystem": "Microsoft Windows 10.0.26100",
+        "processorCount": 4,
+        "processorIdentifier": "AMD64 Family 26 Model 2 Stepping 1, AuthenticAMD",
+        "runnerName": "GitHub Actions 1000002047",
+        "runnerImage": "win25-vs2026"
+      },
+      "scenarios": [
+        {
+          "scenarioName": "Loss 0%",
+          "lossRate": 0,
+          "lossModel": "bot-tx-and-rx-independent",
+          "sampleCount": 1000,
+          "runCount": 5,
+          "warmupSampleCount": 500,
+          "timeoutMs": 5000,
+          "runTimeoutSeconds": 300,
+          "seedBase": 20260803,
+          "aggregate": {
+            "medianAverageRttMs": 0.05655780000000002,
+            "medianMinRttMs": 0.033,
+            "medianP50RttMs": 0.0484,
+            "medianP95RttMs": 0.0884,
+            "medianP99RttMs": 0.1257,
+            "medianMaxRttMs": 0.2121,
+            "worstMaxRttMs": 0.6707,
+            "medianElapsedSeconds": 0.0584756,
+            "totalRetransmissionSuspectedCount": 0
+          }
+        },
+        {
+          "scenarioName": "TX/RX Loss 10%",
+          "lossRate": 0.1,
+          "lossModel": "bot-tx-and-rx-independent",
+          "sampleCount": 1000,
+          "runCount": 5,
+          "warmupSampleCount": 100,
+          "timeoutMs": 5000,
+          "runTimeoutSeconds": 300,
+          "seedBase": 20261803,
+          "aggregate": {
+            "medianAverageRttMs": 5.838258300000004,
+            "medianMinRttMs": 0.0326,
+            "medianP50RttMs": 0.0592,
+            "medianP95RttMs": 32.3888,
+            "medianP99RttMs": 63.8945,
+            "medianMaxRttMs": 113.5175,
+            "worstMaxRttMs": 356.1104,
+            "medianElapsedSeconds": 5.840151,
+            "totalRetransmissionSuspectedCount": 167
+          }
+        }
+      ]
     }
   ]
 }
