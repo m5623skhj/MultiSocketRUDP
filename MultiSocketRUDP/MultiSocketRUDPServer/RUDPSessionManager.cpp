@@ -352,6 +352,13 @@ bool RUDPSessionManager::CreateSessionPool()
 				return false;
 			}
 
+			// A session queues release requests on its own Core, which must own this pool.
+			if (not RUDPSessionFunctionDelegate::IsOwnedByCore(*session, core))
+			{
+				LOG_ERROR(std::format("Session {} belongs to a different Core", sessionIndex));
+				return false;
+			}
+
 			sessionDelegate.SetSessionId(*session, static_cast<SessionIdType>(sessionIndex));
 			sessionDelegate.SetThreadId(*session, sessionIndex % numOfWorkerThreads);
 			sessionDelegate.InitializeSession(*session);

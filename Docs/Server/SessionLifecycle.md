@@ -49,7 +49,7 @@ DISCONNECTED ──────────────────► RESERVED
     │ activeIOCompletions=0 AND
     │ activeSendOperations=0
     │                              │
-    │                      Disconnect() 호출
+    │                  TryFinalizeDisconnect()
     │                    (Release Thread)
     └──────────────────────────────┘
          SetDisconnected() + 풀 반환
@@ -86,12 +86,15 @@ enum class SESSION_STATE : unsigned char {
 **코드 경로:**
 
 ```cpp
-// 1. 풀에서 세션 할당
-RUDPSession* session = sessionManager.AcquireSession();
-// → unusedSessionIdList.pop_front()
-// → sessionList[id]
+// 1. ReserveSession()에서 풀의 세션을 확보한다.
+RUDPSession* session = BrokerCoreAccess::AcquireSession(core);
+if (!session) {
+    sendBuffer.Init();
+    sendBuffer << RUDP_PROTOCOL_VERSION << CONNECT_RESULT_CODE::SERVER_FULL;
+    return nullptr;  // 호출자는 이 응답도 SendSessionInfoToClient()로 전송한다.
+}
 
-// 2. 소켓 + RIO 초기화 (MultiSocketRUDPCore::InitReserveSession)
+// 2. 브로커는 세션 상태 확인 후 BrokerCoreAccess::InitReserveSession(core, *session)을 호출한다.
 auto code = InitReserveSession(*session);
 
 // InitReserveSession 내부:
@@ -118,11 +121,13 @@ auto code = InitReserveSession(*session);
 // 3. 암호화 키 생성
 InitSessionCrypto(*session);
 
-// 4. 성공 응답 버퍼 구성 직후 timeout 기준 시각 재설정
+// 4. 성공 시 응답 버퍼 구성 직후 timeout 기준 시각 재설정
+sendBuffer.Init();
+sendBuffer << RUDP_PROTOCOL_VERSION << CONNECT_RESULT_CODE::SUCCESS;
 SetSessionInfoToBuffer(*session, rudpServerIP, sendBuffer);
 sessionDelegate.SetSessionReservedTime(*session, GetTickCount64());
 
-// 5. 세션 정보 전송 (TLS)
+// 5. ReserveSession()이 반환된 뒤 호출자가 성공 또는 실패 응답을 TLS로 전송한다.
 SendSessionInfoToClient(...);
 ```
 
@@ -218,7 +223,7 @@ void AbortReservedSession() {
     }
 
     // 예약 세션도 공통 Release Thread에서 close → drain → cleanup 순서를 따른다.
-    MultiSocketRUDPCoreFunctionDelegate::PushToDisconnectTargetSession(*this);
+    SessionCoreAccess::PushToDisconnectTargetSession(core, *this);
 }
 ```
 
@@ -251,8 +256,8 @@ void RUDPSession::DoDisconnect(const DISCONNECT_REASON reason)
     }
 
     // 큐 mutex를 통해 종료 사유를 Release Thread에 전달한다.
-    MultiSocketRUDPCoreFunctionDelegate::PushToDisconnectTargetSession(*this);
-    // → releaseSessionIdList.push_back(sessionId)
+    SessionCoreAccess::PushToDisconnectTargetSession(core, *this);
+    // → releaseRequests에 {sessionId, generation} 등록
     // → SetEvent(sessionReleaseEventHandle)
 }
 ```
@@ -282,54 +287,13 @@ bool SessionStateMachine::TryTransitionToReleasing()
 
 ## 7. 전이 5: 해제 상태 → DISCONNECTED
 
-**트리거:** Session Release Thread (`Disconnect()` 호출)
+Session Release Thread가 `TryFinalizeSessionRelease(request, now)`를 호출해 해제 요청을 처리한다.
 
-**안전 확인 조건:**
-
-```cpp
-// Session Release Thread 루프
-session.BeginIOShutdown();  // recv logic이 끝났으면 OnDisconnected → socket close-only
-
-if (!session.CanFinalizeIO()) {
-    // send I/O, outstandingRecvIo, pendingRecvLogic, activeIOCompletions, 처리 중 플래그 확인
-    remainList.push_back(id);  // 다음 루프에 재시도
-    continue;
-}
-
-// 안전 확인 완료 → Disconnect
-session.Disconnect();
-```
-
-**`Disconnect()` 코드 경로:**
-
-```cpp
-void RUDPSession::Disconnect()
-{
-    BeginIOShutdown();
-    if (!CanFinalizeIO()) return;
-
-    // ① drain 완료 후 RIO request queue와 등록 buffer 정리
-    FinalizeRIOCleanup();
-
-    // ② 미처리 sendPacketInfo 전체 정리
-    rioContext.GetSendContext().ForEachAndClearSendPacketInfoMap([this](SendPacketInfo* info) {
-        core.MarkSendPacketInfoErased(info, threadId);
-        // → retransmission heap에 남은 entry는 pop 시 stale 처리
-        SendPacketInfo::Free(info);
-    });
-
-    // ③ 콘텐츠 훅
-    OnReleased();   // ← 콘텐츠 서버가 구현
-
-    // ④ 풀 반환 요청
-    const SessionIdType disconnectTargetSessionId = sessionId;
-    MultiSocketRUDPCoreFunctionDelegate::DisconnectSession(disconnectTargetSessionId);
-    // → RUDPSessionManager::ReleaseSession(id)
-    // → InitializeSession() / stateMachine.SetDisconnected()
-    // → connectedUserCount--
-    // → unusedSessionIdList.push_back(sessionId)
-}
-```
+1. `ResolveReleaseRequest()`가 세션 ID와 세대, 해제 상태를 확인한다. 이전 세대의 요청과 이미 반환된 요청은 처리하지 않는다.
+2. `TryFinalizeDisconnect()`가 IO 종료를 시작한다. 송수신 작업이나 수신 로직이 남아 있으면 Core가 요청을 다시 큐에 넣는다.
+3. IO 종료 후 `FinalizeRIOCleanup()`이 `SessionCoreAccess::GetRIOFunctionTable(core)`로 RIO 자원을 정리한다. 남은 송신 정보는 `SessionCoreAccess::MarkSendPacketInfoErased(core, info, threadId)`로 재전송 대상에서 제외하고 해제한다.
+4. 일반 연결의 경우 `OnReleased()`를 호출한다. 예약 취소 시에는 이 훅을 건너뛴다.
+5. Core가 `RUDPSessionManager::FinalizeRelease(request)`를 호출한다. 매니저는 세션을 재검증하고 초기화한 뒤 풀에 반환한다. 정리 후 풀 반환에 실패하면 Core가 `SESSION_POOL_RELEASE_FAILED`를 보고한다.
 
 **소켓 close와 `IO_SENDING` drain을 분리하는 이유:**
 
@@ -407,19 +371,20 @@ public:
 |----|-----------|-----------|
 | `OnConnected()` | `TryConnect()` → ACK 전송 **전** | CONNECTED 전이 직후, 단 1회 |
 | `OnDisconnected()` | `BeginIOShutdown()` → `CloseSocket()` **전** | 일반 세션의 정리를 시작할 때 단 1회 |
-| `OnReleased()` | `Disconnect()` → `DisconnectSession(id)` **전** | 일반 세션에서 drain과 RIO cleanup 이후 호출 |
+| `OnReleased()` | `TryFinalizeDisconnect()`에서 `FinalizeRelease()` 호출 전 | 일반 세션에서 drain과 RIO cleanup 이후 호출 |
 
 **`OnDisconnected → OnReleased` 순서 보장:**
 
 ```
 DoDisconnect():
-  TryTransitionToReleasing() → PushToDisconnectTargetSession
+  TryTransitionToReleasing() → SessionCoreAccess::PushToDisconnectTargetSession(core, *this)
 
 (Session Release Thread)
-  BeginIOShutdown(): OnDisconnected() → CloseSocket()
-  IO/Logic drain 대기
-  Disconnect(): FinalizeRIOCleanup() → OnReleased() → DisconnectSession(id)
-      → ReleaseSession(id)에서 InitializeSession() / SetDisconnected()
+  TryFinalizeDisconnect()
+    BeginIOShutdown() → OnDisconnected() → CloseSocket()
+    CanFinalizeIO() → 작업이 남아 있으면 false 반환 후 Core가 재시도
+    FinalizeRIOCleanup() → OnReleased()
+  Core → FinalizeRelease(request) → InitializeSession() → SetDisconnected()
 ```
 
 일반 세션의 `OnDisconnected`와 `OnReleased`는 단일 Session Release Thread에서 위 순서로 실행되므로 두 훅 상호 간에는 별도 동기화가 필요하지 않다. `BY_ABORT_RESERVED` 경로는 아직 연결되지 않은 예약 세션이므로 두 콘텐츠 훅을 모두 생략하지만, 동일한 close/drain/cleanup 경로를 사용한다.
@@ -482,4 +447,4 @@ ACK 송신은 `TryBeginSendOperation()`에서 거절된다.
 - [[RUDPSession]] — TryConnect, DoDisconnect, Disconnect 전체 코드
 - [[ThreadModel]] — Session Release Thread 대기 조건
 - [[Server/RUDPSessionBroker]] — RESERVED 상태 진입 (ReserveSession)
-- [[MultiSocketRUDPCore]] — AbortReservedSession, DisconnectSession
+- [[MultiSocketRUDPCore]] — 해제 요청 처리와 세션 풀 반환

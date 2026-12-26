@@ -354,62 +354,25 @@ RefCount가 1보다 크면 메모리를 실제로 해제하지 않아 heap entry
 
 ### 역할
 
-`DoDisconnect(reason)`에 의해 두 해제 상태 중 하나가 된 세션의 소켓을 닫고 풀에 반환한다.  
-IO 완료 여부를 확인해 race condition을 방지한다.
+`DoDisconnect(reason)`과 `AbortReservedSession()`은 `SessionCoreAccess::PushToDisconnectTargetSession(core, *this)`로 소유 Core에 해제를 요청한다. Session Release Thread는 요청에 담긴 세션 ID와 세대를 검증하고, IO가 끝난 세션만 풀로 반환한다.
 
 ### 코드 해석
 
+해제 이벤트가 도착하면 다음 순서로 처리한다.
+
 ```cpp
-void MultiSocketRUDPCore::RunSessionReleaseThread(const std::stop_token& stopToken)
+std::vector<SessionReleaseRequest> remainList;
+for (const auto request : TakeReleaseRequests())
 {
-    const HANDLE eventHandles[2] = {
-        sessionReleaseEventHandle,     // AutoResetEvent (PushToDisconnectTargetSession에서 Set)
-        sessionReleaseStopEventHandle  // ManualResetEvent (StopServer에서 Set)
-    };
-
-    while (!stopToken.stop_requested()) {
-        WaitForMultipleObjects(2, eventHandles, FALSE, INFINITE);
-
-        // 현재 해제 목록 스냅샷
-        std::vector<SessionIdType> copyList;
-        {
-            std::scoped_lock lock(releaseSessionIdListLock);
-            copyList = releaseSessionIdList;
-            releaseSessionIdList.clear();
-        }
-
-        std::vector<SessionIdType> remainList;  // 아직 바쁜 세션들
-
-        for (auto id : copyList) {
-            auto* session = sessionManager->GetReleasingSession(id);
-            if (session == nullptr) continue;
-
-            session->BeginIOShutdown(); // recv logic quiescence 뒤 OnDisconnected + socket close-only
-            if (!session->CanFinalizeIO()) {
-                // 10초 경과 시 카운터와 send mode를 로그로 남기되 강제로 변경하지 않는다.
-                remainList.push_back(id);
-                continue;
-            }
-
-            // 안전 확인 완료 → 실제 해제
-            session->Disconnect();
-            // → FinalizeRIOCleanup(), OnReleased()
-            // → DisconnectSession(id) → ReleaseSession에서 InitializeSession()/SetDisconnected()
-        }
-
-        // 아직 바쁜 세션 → 재시도
-        if (!remainList.empty()) {
-            std::scoped_lock lock(releaseSessionIdListLock);
-            releaseSessionIdList.insert(
-                releaseSessionIdList.end(),
-                remainList.begin(), remainList.end());
-            SetEvent(sessionReleaseEventHandle);  // 자기 자신 깨우기
-        }
+    if (TryFinalizeSessionRelease(request, now) == SESSION_FINALIZE_RESULT::RETRY)
+    {
+        remainList.push_back(request);
     }
 }
+RequeueReleaseRequests(remainList);
 ```
 
-이 worker는 사용자 recv logic이 끝난 뒤 `OnDisconnected()`를 한 번 호출하고 소켓만 먼저 닫는다. 이후 send I/O, `outstandingRecvIo`, `activeIOCompletions`가 끝날 때까지 세션을 기존 해제 상태로 유지한다. close와 경합해 들어온 stale logic도 `pendingRecvLogic`으로 추적한다. 10초 제한은 강제 반환이 아니라 지연 진단 기준이다.
+`TryFinalizeDisconnect()`는 `BeginIOShutdown()`과 `CanFinalizeIO()`를 차례로 검사한다. 송신 작업이나 수신 로직이 남아 종료를 시작할 수 없거나 소켓을 닫은 뒤에도 IO가 남아 있으면 즉시 `false`를 반환한다. Core는 이 요청을 재시도 목록에 넣고 다른 요청을 계속 처리한다. 10초 이상 지연된 세션은 진단 로그를 남긴다.
 
 ### AutoResetEvent vs ManualResetEvent
 
@@ -418,9 +381,7 @@ void MultiSocketRUDPCore::RunSessionReleaseThread(const std::stop_token& stopTok
 | `sessionReleaseEventHandle` | AutoReset | `PushToDisconnectTargetSession`이 SetEvent → 한 번 처리 후 자동 Reset |
 | `sessionReleaseStopEventHandle` | ManualReset | `StopServer`가 SetEvent → 이후 계속 Signaled 상태 유지 → 종료 |
 
-`remainList`가 있을 때 다시 `SetEvent`를 호출하는 이유:  
-AutoReset 이벤트는 하나의 Wait에만 Signal을 전달한다.  
-재시도를 위해 다시 자신을 깨워야 한다. 이것은 SpinWait 없이 이벤트 기반으로 재시도하는 패턴이다.
+재시도할 요청이 있으면 `RequeueReleaseRequests()`는 잠금을 잡기 전에 `Sleep(1)`을 호출한다. 이후 `releaseRequestsLock` 아래에서 대기 중인 요청 뒤에 재시도 요청을 추가하고 `sessionReleaseEventHandle`을 다시 신호한다.
 
 ---
 
@@ -597,7 +558,7 @@ worker stop은 모든 세션이 unused pool로 반환된 뒤에만 요청한다.
   │
   └─ OnSendReply 수신 시:
       → sendPacketInfoMap.FindAndErase(sequence)
-      → core.MarkSendPacketInfoErased(info, threadId)   ← heap entry는 pop 시 stale 처리
+      → SessionCoreAccess::MarkSendPacketInfoErased(core, info, threadId)   ← heap entry는 pop 시 stale 처리
       → SendPacketInfo::Free(info)
       → TryFlushPendingQueue()
 
@@ -617,22 +578,22 @@ worker stop은 모든 세션이 unused pool로 반환된 뒤에만 요청한다.
   ├─ WaitForMultipleObjects
   │   → sessionReleaseEventHandle 신호 (PushToDisconnectTargetSession에서 Set)
   │
-  ├─ GetReleasingSession(id)
-  │   → 송신 작업과 recv logic quiescence 확인
-  │   → BeginIOShutdown(): OnDisconnected + socket close-only
-  │   → send I/O / outstandingRecvIo / pendingRecvLogic / activeIOCompletions 체크
-  │   → activeSendOperations = 0 확인
+  ├─ ResolveReleaseRequest(request)로 ID와 세대, 세션 상태 확인
   │
-  └─ 안전 확인 후 session.Disconnect()
-      → FinalizeRIOCleanup()
-      → ForEachAndClearSendPacketInfoMap
-          → core.MarkSendPacketInfoErased(info, threadId)
-          → SendPacketInfo::Free(info)
-      → OnReleased()
-      → sessionManager.ReleaseSession(id)
-          → InitializeSession()
-          → SetDisconnected()
-          → unusedSessionIdList.push_back(id)
+  ├─ TryFinalizeDisconnect()
+  │   ├─ BeginIOShutdown() → 송신 작업이나 수신 로직이 남으면 false 반환
+  │   │   → 일반 연결에서 OnDisconnected() 호출 후 소켓 닫기 (예약 취소는 훅 생략)
+  │   ├─ CanFinalizeIO() → 미완료 작업이 남으면 false 반환
+  │   ├─ FinalizeRIOCleanup()
+  │   ├─ ForEachAndClearSendPacketInfoMap
+  │   │   → SessionCoreAccess::MarkSendPacketInfoErased(core, info, threadId)
+  │   │   → SendPacketInfo::Free(info)
+  │   └─ 일반 연결에서 OnReleased()
+  │
+  └─ Core가 반환값에 따라 처리
+      ├─ false → 재시도 목록에 추가
+      └─ true → sessionManager->FinalizeRelease(request)
+          → 재검증 성공 시 InitializeSession(), SetDisconnected(), 풀 반환
 
 [Heartbeat Thread]
   │

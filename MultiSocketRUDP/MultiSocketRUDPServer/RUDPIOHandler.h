@@ -14,6 +14,7 @@ namespace MultiSocketRUDP
 
 class IRIOManager;
 class ISessionDelegate;
+class MultiSocketRUDPCore;
 class RUDPSession;
 
 struct IOContext;
@@ -65,7 +66,8 @@ private:
 class RUDPIOHandler : public IIOHandler
 {
 public:
-	RUDPIOHandler(IRIOManager& inRioManager
+	RUDPIOHandler(MultiSocketRUDPCore& inCore
+		, IRIOManager& inRioManager
 		, ISessionDelegate& inSessionDelegate
 		, CTLSMemoryPool<IOContext>& contextPool
 		, std::vector<std::unique_ptr<RetransmissionScheduler>>& retransmissionSchedulers
@@ -150,6 +152,7 @@ private:
 	bool RefreshRetransmissionSendPacketInfo(OUT SendPacketInfo* sendPacketInfo, ThreadIdType threadId) const;
 
 private:
+	MultiSocketRUDPCore& core;
 	IRIOManager& rioManager;
 	ISessionDelegate& sessionDelegate;
 	CTLSMemoryPool<IOContext>& contextPool;

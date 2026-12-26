@@ -8,6 +8,11 @@ bool RUDPSessionFunctionDelegate::InitializeSessionRIO(RUDPSession& session, con
 	return session.InitializeRIO(rioFunctionTable, recvCQ, sendCQ);
 }
 
+bool RUDPSessionFunctionDelegate::IsOwnedByCore(const RUDPSession& session, const MultiSocketRUDPCore& core)
+{
+	return &session.core == &core;
+}
+
 void RUDPSessionFunctionDelegate::SetSessionId(RUDPSession& session, const SessionIdType sessionId)
 {
 	session.SetSessionId(sessionId);

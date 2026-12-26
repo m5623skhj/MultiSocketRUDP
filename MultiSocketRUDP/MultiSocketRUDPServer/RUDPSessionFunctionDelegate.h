@@ -13,6 +13,7 @@ struct SendPacketInfo;
 enum class IO_MODE : unsigned int;
 struct IOContext;
 class RUDPSession;
+class MultiSocketRUDPCore;
 class RIOManager;
 class RUDPSessionManager;
 class RUDPPacketProcessor;
@@ -41,6 +42,8 @@ private:
 #pragma endregion For RIOManager
 
 #pragma region For SessionManager
+	[[nodiscard]]
+	static bool IsOwnedByCore(const RUDPSession& session, const MultiSocketRUDPCore& core);
 	void SetSessionId(RUDPSession& session, SessionIdType sessionId) override;
 	void SetThreadId(RUDPSession& session, ThreadIdType threadId) override;
 	void RecvContextReset(RUDPSession& session) override;

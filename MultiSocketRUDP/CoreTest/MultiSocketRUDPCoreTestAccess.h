@@ -1,7 +1,6 @@
 #pragma once
 
 #include "MultiSocketRUDPCore.h"
-#include "MultiSocketRUDPCoreFunctionDelegate.h"
 #include "RUDPPacketProcessor.h"
 #include "RUDPSessionManager.h"
 #include "RUDPThreadManager.h"
@@ -18,7 +17,6 @@ public:
 		{
 			return false;
 		}
-		MultiSocketRUDPCoreFunctionDelegate::Instance().Init(core);
 		return true;
 	}
 
@@ -27,7 +25,6 @@ public:
 		core.SignalWorkerStopEvents();
 		core.StopAllThreads();
 		core.CloseWorkerEventHandles();
-		MultiSocketRUDPCoreFunctionDelegate::Instance().Clear(core);
 	}
 
 	static bool StartReleaseWorker(MultiSocketRUDPCore& core)
