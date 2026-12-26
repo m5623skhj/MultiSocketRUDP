@@ -1,10 +1,10 @@
 ﻿#pragma once
-#include "IMultiSocketRUDPCore.h"
+#include <MSWSock.h>
+#include "../Common/etc/CoreType.h"
 #include "RetransmissionScheduler.h"
 #include <list>
 #include <memory>
 #include <thread>
-#include <MSWSock.h>
 #include "../Common/TLS/TLSHelper.h"
 #include "RUDPSession.h"
 #include <queue>
@@ -49,7 +49,7 @@ struct ServerFatalError
 
 using ServerFatalErrorHandler = std::function<void(const ServerFatalError&)>;
 
-class MultiSocketRUDPCore : public ICore
+class MultiSocketRUDPCore
 {
 	friend MultiSocketRUDPCoreFunctionDelegate;
 	friend MultiSocketRUDPCoreTestAccess;
@@ -72,7 +72,7 @@ private:
 public:
 	explicit MultiSocketRUDPCore(std::wstring&& inSessionBrokerCertStoreName, std::wstring&& inSessionBrokerCertSubjectName);
 	explicit MultiSocketRUDPCore(TLSHelper::ServerCertificateConfig inSessionBrokerCertificateConfig);
-	~MultiSocketRUDPCore() override;
+	virtual ~MultiSocketRUDPCore();
 
 public:
 	[[nodiscard]]
@@ -116,9 +116,13 @@ public:
 	unsigned int GetAllDisconnectedByRetransmissionCount() const;
 
 public:
-	bool SendPacket(SendPacketInfo* sendPacketInfo) const override;
-	void MarkSendPacketInfoErased(OUT SendPacketInfo* eraseTarget, ThreadIdType threadId) override;
-	RIO_EXTENSION_FUNCTION_TABLE GetRIOFunctionTable() const override;
+	// 송신 큐에 별도 참조를 등록하며 호출자가 보유한 참조는 유지합니다.
+	[[nodiscard]]
+	virtual bool SendPacket(SendPacketInfo* sendPacketInfo) const;
+	// 지정 스레드의 재전송 스케줄러 잠금 아래 패킷을 재전송 대상에서 제외합니다.
+	void MarkSendPacketInfoErased(OUT SendPacketInfo* eraseTarget, ThreadIdType threadId);
+	[[nodiscard]]
+	RIO_EXTENSION_FUNCTION_TABLE GetRIOFunctionTable() const;
 
 	// ----------------------------------------
 	// @brief NetBuffer에서 페이로드 길이를 추출합니다.
