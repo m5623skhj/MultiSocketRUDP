@@ -30,7 +30,7 @@ namespace
 	template<typename T>
 	concept CanFinalizeRelease = requires(T& manager, SessionReleaseRequest request) { manager.FinalizeRelease(request); };
 
-	static_assert(!CanQueueDisconnect<ICore> && !CanQueueDisconnect<MultiSocketRUDPCore>);
+	static_assert(!CanQueueDisconnect<MultiSocketRUDPCore>);
 	static_assert(!CanReleaseById<RUDPSessionManager>);
 	static_assert(!CanResolveRelease<RUDPSessionManager>);
 	static_assert(!CanFinalizeRelease<RUDPSessionManager>);

@@ -14,7 +14,6 @@ namespace MultiSocketRUDP
 
 class IRIOManager;
 class ISessionDelegate;
-class ICore;
 class RUDPSession;
 
 struct IOContext;

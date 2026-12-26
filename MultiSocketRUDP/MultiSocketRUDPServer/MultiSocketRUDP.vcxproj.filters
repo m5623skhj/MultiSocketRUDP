@@ -245,9 +245,6 @@
     <ClInclude Include="IIOHandler.h">
       <Filter>소스 파일\MultiSocketRUDPCore\Interface</Filter>
     </ClInclude>
-    <ClInclude Include="IMultiSocketRUDPCore.h">
-      <Filter>소스 파일\MultiSocketRUDPCore\Interface</Filter>
-    </ClInclude>
     <ClInclude Include="IRIOManager.h">
       <Filter>소스 파일\MultiSocketRUDPCore\Interface</Filter>
     </ClInclude>
