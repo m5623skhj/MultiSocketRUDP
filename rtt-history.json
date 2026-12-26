@@ -3348,6 +3348,68 @@
           }
         }
       ]
+    },
+    {
+      "commitSha": "21e53843fb5c6e9b18dab719c3d4c3d6ac1ab397",
+      "commitSubject": "* RUDP 서버의 미사용 ICore 인터페이스 제거",
+      "recordedAtUtc": "2026-12-26T14:33:45.1206941+00:00",
+      "serverBuild": "Release /O2",
+      "botTesterBuild": "Release / Optimize=true",
+      "ioWorkerSleepMode": "NO_USE_IO_WORKER_THREAD_SLEEP_FOR_FRAME",
+      "serverThreadCount": 1,
+      "environment": {
+        "operatingSystem": "Microsoft Windows 10.0.26100",
+        "processorCount": 4,
+        "processorIdentifier": "AMD64 Family 25 Model 1 Stepping 1, AuthenticAMD",
+        "runnerName": "GitHub Actions 1000002038",
+        "runnerImage": "win25-vs2026"
+      },
+      "scenarios": [
+        {
+          "scenarioName": "Loss 0%",
+          "lossRate": 0,
+          "lossModel": "bot-tx-and-rx-independent",
+          "sampleCount": 1000,
+          "runCount": 5,
+          "warmupSampleCount": 500,
+          "timeoutMs": 5000,
+          "runTimeoutSeconds": 300,
+          "seedBase": 20260803,
+          "aggregate": {
+            "medianAverageRttMs": 0.18781409999999985,
+            "medianMinRttMs": 0.1103,
+            "medianP50RttMs": 0.1955,
+            "medianP95RttMs": 0.2307,
+            "medianP99RttMs": 0.255,
+            "medianMaxRttMs": 0.3414,
+            "worstMaxRttMs": 1.913,
+            "medianElapsedSeconds": 0.1951651,
+            "totalRetransmissionSuspectedCount": 0
+          }
+        },
+        {
+          "scenarioName": "TX/RX Loss 10%",
+          "lossRate": 0.1,
+          "lossModel": "bot-tx-and-rx-independent",
+          "sampleCount": 1000,
+          "runCount": 5,
+          "warmupSampleCount": 100,
+          "timeoutMs": 5000,
+          "runTimeoutSeconds": 300,
+          "seedBase": 20261803,
+          "aggregate": {
+            "medianAverageRttMs": 6.146244100000004,
+            "medianMinRttMs": 0.0581,
+            "medianP50RttMs": 0.1287,
+            "medianP95RttMs": 32.4771,
+            "medianP99RttMs": 64.6642,
+            "medianMaxRttMs": 200.818,
+            "worstMaxRttMs": 265.1638,
+            "medianElapsedSeconds": 6.152921,
+            "totalRetransmissionSuspectedCount": 202
+          }
+        }
+      ]
     }
   ]
 }

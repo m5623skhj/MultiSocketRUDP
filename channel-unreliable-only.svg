@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="866" viewBox="0 0 960 866">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="890" viewBox="0 0 960 890">
 <rect width="100%" height="100%" rx="12" fill="#0d1117"/>
 <style>text{font:13px sans-serif;fill:#c9d1d9}.title{font-size:22px;font-weight:bold}</style>
 <text x="28" y="38" class="title">Unreliable channel: unreliable-only</text>
-<text x="28" y="66">Latest 9 compatible measurements · medians across runs</text>
+<text x="28" y="66">Latest 10 compatible measurements · medians across runs</text>
 <text x="28" y="97">RTT (µs)</text>
 <line x1="80" y1="290.0" x2="900" y2="290.0" stroke="#30363d"/>
 <text x="15" y="294.0">0.0</text>
@@ -15,48 +15,53 @@
 <line x1="80" y1="115.0" x2="900" y2="115.0" stroke="#30363d"/>
 <text x="15" y="119.0">222.2</text>
 <circle cx="80.0" cy="152.72502250225023" r="4" fill="#58a6ff"><title>unreliable P95: 174.3 µs</title></circle>
-<line x1="80.0" y1="152.72502250225023" x2="182.5" y2="161.62466246624663" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="182.5" cy="161.62466246624663" r="4" fill="#58a6ff"><title>unreliable P95: 163.0 µs</title></circle>
-<line x1="182.5" y1="161.62466246624663" x2="285.0" y2="158.00180018001802" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="285.0" cy="158.00180018001802" r="4" fill="#58a6ff"><title>unreliable P95: 167.6 µs</title></circle>
-<line x1="285.0" y1="158.00180018001802" x2="387.5" y2="161.15211521152116" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="387.5" cy="161.15211521152116" r="4" fill="#58a6ff"><title>unreliable P95: 163.6 µs</title></circle>
-<line x1="387.5" y1="161.15211521152116" x2="490.0" y2="216.36138613861385" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="490.0" cy="216.36138613861385" r="4" fill="#58a6ff"><title>unreliable P95: 93.5 µs</title></circle>
-<line x1="490.0" y1="216.36138613861385" x2="592.5" y2="157.52925292529255" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="592.5" cy="157.52925292529255" r="4" fill="#58a6ff"><title>unreliable P95: 168.2 µs</title></circle>
-<line x1="592.5" y1="157.52925292529255" x2="695.0" y2="249.5972097209721" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="695.0" cy="249.5972097209721" r="4" fill="#58a6ff"><title>unreliable P95: 51.3 µs</title></circle>
-<line x1="695.0" y1="249.5972097209721" x2="797.5" y2="156.42664266426644" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="797.5" cy="156.42664266426644" r="4" fill="#58a6ff"><title>unreliable P95: 169.6 µs</title></circle>
-<line x1="797.5" y1="156.42664266426644" x2="900.0" y2="204.39018901890188" stroke="#58a6ff" stroke-width="2"/>
-<circle cx="900.0" cy="204.39018901890188" r="4" fill="#58a6ff"><title>unreliable P95: 108.7 µs</title></circle>
+<line x1="80.0" y1="152.72502250225023" x2="171.11111111111111" y2="161.62466246624663" stroke="#58a6ff" stroke-width="2"/>
+<circle cx="171.11111111111111" cy="161.62466246624663" r="4" fill="#58a6ff"><title>unreliable P95: 163.0 µs</title></circle>
+<line x1="171.11111111111111" y1="161.62466246624663" x2="262.22222222222223" y2="158.00180018001802" stroke="#58a6ff" stroke-width="2"/>
+<circle cx="262.22222222222223" cy="158.00180018001802" r="4" fill="#58a6ff"><title>unreliable P95: 167.6 µs</title></circle>
+<line x1="262.22222222222223" y1="158.00180018001802" x2="353.3333333333333" y2="161.15211521152116" stroke="#58a6ff" stroke-width="2"/>
+<circle cx="353.3333333333333" cy="161.15211521152116" r="4" fill="#58a6ff"><title>unreliable P95: 163.6 µs</title></circle>
+<line x1="353.3333333333333" y1="161.15211521152116" x2="444.44444444444446" y2="216.36138613861385" stroke="#58a6ff" stroke-width="2"/>
+<circle cx="444.44444444444446" cy="216.36138613861385" r="4" fill="#58a6ff"><title>unreliable P95: 93.5 µs</title></circle>
+<line x1="444.44444444444446" y1="216.36138613861385" x2="535.5555555555555" y2="157.52925292529255" stroke="#58a6ff" stroke-width="2"/>
+<circle cx="535.5555555555555" cy="157.52925292529255" r="4" fill="#58a6ff"><title>unreliable P95: 168.2 µs</title></circle>
+<line x1="535.5555555555555" y1="157.52925292529255" x2="626.6666666666666" y2="249.5972097209721" stroke="#58a6ff" stroke-width="2"/>
+<circle cx="626.6666666666666" cy="249.5972097209721" r="4" fill="#58a6ff"><title>unreliable P95: 51.3 µs</title></circle>
+<line x1="626.6666666666666" y1="249.5972097209721" x2="717.7777777777778" y2="156.42664266426644" stroke="#58a6ff" stroke-width="2"/>
+<circle cx="717.7777777777778" cy="156.42664266426644" r="4" fill="#58a6ff"><title>unreliable P95: 169.6 µs</title></circle>
+<line x1="717.7777777777778" y1="156.42664266426644" x2="808.8888888888889" y2="204.39018901890188" stroke="#58a6ff" stroke-width="2"/>
+<circle cx="808.8888888888889" cy="204.39018901890188" r="4" fill="#58a6ff"><title>unreliable P95: 108.7 µs</title></circle>
+<line x1="808.8888888888889" y1="204.39018901890188" x2="900.0" y2="156.74167416741676" stroke="#58a6ff" stroke-width="2"/>
+<circle cx="900.0" cy="156.74167416741676" r="4" fill="#58a6ff"><title>unreliable P95: 169.2 µs</title></circle>
 <circle cx="80.0" cy="130.9090909090909" r="4" fill="#f85149"><title>unreliable P99: 202.0 µs</title></circle>
-<line x1="80.0" y1="130.9090909090909" x2="182.5" y2="146.50315031503152" stroke="#f85149" stroke-width="2"/>
-<circle cx="182.5" cy="146.50315031503152" r="4" fill="#f85149"><title>unreliable P99: 182.2 µs</title></circle>
-<line x1="182.5" y1="146.50315031503152" x2="285.0" y2="144.0616561656166" stroke="#f85149" stroke-width="2"/>
-<circle cx="285.0" cy="144.0616561656166" r="4" fill="#f85149"><title>unreliable P99: 185.3 µs</title></circle>
-<line x1="285.0" y1="144.0616561656166" x2="387.5" y2="143.43159315931595" stroke="#f85149" stroke-width="2"/>
-<circle cx="387.5" cy="143.43159315931595" r="4" fill="#f85149"><title>unreliable P99: 186.1 µs</title></circle>
-<line x1="387.5" y1="143.43159315931595" x2="490.0" y2="208.4068406840684" stroke="#f85149" stroke-width="2"/>
-<circle cx="490.0" cy="208.4068406840684" r="4" fill="#f85149"><title>unreliable P99: 103.6 µs</title></circle>
-<line x1="490.0" y1="208.4068406840684" x2="592.5" y2="137.91854185418543" stroke="#f85149" stroke-width="2"/>
-<circle cx="592.5" cy="137.91854185418543" r="4" fill="#f85149"><title>unreliable P99: 193.1 µs</title></circle>
-<line x1="592.5" y1="137.91854185418543" x2="695.0" y2="239.2011701170117" stroke="#f85149" stroke-width="2"/>
-<circle cx="695.0" cy="239.2011701170117" r="4" fill="#f85149"><title>unreliable P99: 64.5 µs</title></circle>
-<line x1="695.0" y1="239.2011701170117" x2="797.5" y2="136.73717371737175" stroke="#f85149" stroke-width="2"/>
-<circle cx="797.5" cy="136.73717371737175" r="4" fill="#f85149"><title>unreliable P99: 194.6 µs</title></circle>
-<line x1="797.5" y1="136.73717371737175" x2="900.0" y2="195.01800180018" stroke="#f85149" stroke-width="2"/>
-<circle cx="900.0" cy="195.01800180018" r="4" fill="#f85149"><title>unreliable P99: 120.6 µs</title></circle>
+<line x1="80.0" y1="130.9090909090909" x2="171.11111111111111" y2="146.50315031503152" stroke="#f85149" stroke-width="2"/>
+<circle cx="171.11111111111111" cy="146.50315031503152" r="4" fill="#f85149"><title>unreliable P99: 182.2 µs</title></circle>
+<line x1="171.11111111111111" y1="146.50315031503152" x2="262.22222222222223" y2="144.0616561656166" stroke="#f85149" stroke-width="2"/>
+<circle cx="262.22222222222223" cy="144.0616561656166" r="4" fill="#f85149"><title>unreliable P99: 185.3 µs</title></circle>
+<line x1="262.22222222222223" y1="144.0616561656166" x2="353.3333333333333" y2="143.43159315931595" stroke="#f85149" stroke-width="2"/>
+<circle cx="353.3333333333333" cy="143.43159315931595" r="4" fill="#f85149"><title>unreliable P99: 186.1 µs</title></circle>
+<line x1="353.3333333333333" y1="143.43159315931595" x2="444.44444444444446" y2="208.4068406840684" stroke="#f85149" stroke-width="2"/>
+<circle cx="444.44444444444446" cy="208.4068406840684" r="4" fill="#f85149"><title>unreliable P99: 103.6 µs</title></circle>
+<line x1="444.44444444444446" y1="208.4068406840684" x2="535.5555555555555" y2="137.91854185418543" stroke="#f85149" stroke-width="2"/>
+<circle cx="535.5555555555555" cy="137.91854185418543" r="4" fill="#f85149"><title>unreliable P99: 193.1 µs</title></circle>
+<line x1="535.5555555555555" y1="137.91854185418543" x2="626.6666666666666" y2="239.2011701170117" stroke="#f85149" stroke-width="2"/>
+<circle cx="626.6666666666666" cy="239.2011701170117" r="4" fill="#f85149"><title>unreliable P99: 64.5 µs</title></circle>
+<line x1="626.6666666666666" y1="239.2011701170117" x2="717.7777777777778" y2="136.73717371737175" stroke="#f85149" stroke-width="2"/>
+<circle cx="717.7777777777778" cy="136.73717371737175" r="4" fill="#f85149"><title>unreliable P99: 194.6 µs</title></circle>
+<line x1="717.7777777777778" y1="136.73717371737175" x2="808.8888888888889" y2="195.01800180018" stroke="#f85149" stroke-width="2"/>
+<circle cx="808.8888888888889" cy="195.01800180018" r="4" fill="#f85149"><title>unreliable P99: 120.6 µs</title></circle>
+<line x1="808.8888888888889" y1="195.01800180018" x2="900.0" y2="137.13096309630964" stroke="#f85149" stroke-width="2"/>
+<circle cx="900.0" cy="137.13096309630964" r="4" fill="#f85149"><title>unreliable P99: 194.1 µs</title></circle>
 <text x="55.0" y="312">b5fed3c</text>
-<text x="157.5" y="312">69aa11b</text>
-<text x="260.0" y="312">ac94f2c</text>
-<text x="362.5" y="312">3b21e76</text>
-<text x="465.0" y="312">8b65e4b</text>
-<text x="567.5" y="312">d39f356</text>
-<text x="670.0" y="312">254ebba</text>
-<text x="772.5" y="312">d0649a9</text>
-<text x="875.0" y="312">4d15a51</text>
+<text x="146.11111111111111" y="312">69aa11b</text>
+<text x="237.22222222222223" y="312">ac94f2c</text>
+<text x="328.3333333333333" y="312">3b21e76</text>
+<text x="419.44444444444446" y="312">8b65e4b</text>
+<text x="510.55555555555554" y="312">d39f356</text>
+<text x="601.6666666666666" y="312">254ebba</text>
+<text x="692.7777777777778" y="312">d0649a9</text>
+<text x="783.8888888888889" y="312">4d15a51</text>
+<text x="875.0" y="312">21e5384</text>
 <text x="28" y="347">Responses / attempted (%)</text>
 <line x1="80" y1="490.0" x2="900" y2="490.0" stroke="#30363d"/>
 <text x="15" y="494.0">0.000</text>
@@ -69,31 +74,34 @@
 <line x1="80" y1="365.0" x2="900" y2="365.0" stroke="#30363d"/>
 <text x="15" y="369.0">100.000</text>
 <circle cx="80.0" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
-<line x1="80.0" y1="365.0" x2="182.5" y2="365.0" stroke="#3fb950" stroke-width="2"/>
-<circle cx="182.5" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
-<line x1="182.5" y1="365.0" x2="285.0" y2="365.0" stroke="#3fb950" stroke-width="2"/>
-<circle cx="285.0" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
-<line x1="285.0" y1="365.0" x2="387.5" y2="365.0" stroke="#3fb950" stroke-width="2"/>
-<circle cx="387.5" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
-<line x1="387.5" y1="365.0" x2="490.0" y2="365.0" stroke="#3fb950" stroke-width="2"/>
-<circle cx="490.0" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
-<line x1="490.0" y1="365.0" x2="592.5" y2="365.0" stroke="#3fb950" stroke-width="2"/>
-<circle cx="592.5" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
-<line x1="592.5" y1="365.0" x2="695.0" y2="365.0" stroke="#3fb950" stroke-width="2"/>
-<circle cx="695.0" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
-<line x1="695.0" y1="365.0" x2="797.5" y2="365.0" stroke="#3fb950" stroke-width="2"/>
-<circle cx="797.5" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
-<line x1="797.5" y1="365.0" x2="900.0" y2="365.0" stroke="#3fb950" stroke-width="2"/>
+<line x1="80.0" y1="365.0" x2="171.11111111111111" y2="365.0" stroke="#3fb950" stroke-width="2"/>
+<circle cx="171.11111111111111" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
+<line x1="171.11111111111111" y1="365.0" x2="262.22222222222223" y2="365.0" stroke="#3fb950" stroke-width="2"/>
+<circle cx="262.22222222222223" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
+<line x1="262.22222222222223" y1="365.0" x2="353.3333333333333" y2="365.0" stroke="#3fb950" stroke-width="2"/>
+<circle cx="353.3333333333333" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
+<line x1="353.3333333333333" y1="365.0" x2="444.44444444444446" y2="365.0" stroke="#3fb950" stroke-width="2"/>
+<circle cx="444.44444444444446" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
+<line x1="444.44444444444446" y1="365.0" x2="535.5555555555555" y2="365.0" stroke="#3fb950" stroke-width="2"/>
+<circle cx="535.5555555555555" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
+<line x1="535.5555555555555" y1="365.0" x2="626.6666666666666" y2="365.0" stroke="#3fb950" stroke-width="2"/>
+<circle cx="626.6666666666666" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
+<line x1="626.6666666666666" y1="365.0" x2="717.7777777777778" y2="365.0" stroke="#3fb950" stroke-width="2"/>
+<circle cx="717.7777777777778" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
+<line x1="717.7777777777778" y1="365.0" x2="808.8888888888889" y2="365.0" stroke="#3fb950" stroke-width="2"/>
+<circle cx="808.8888888888889" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
+<line x1="808.8888888888889" y1="365.0" x2="900.0" y2="365.0" stroke="#3fb950" stroke-width="2"/>
 <circle cx="900.0" cy="365.0" r="4" fill="#3fb950"><title>unreliable deliveryPercent: 100.000%</title></circle>
 <text x="55.0" y="512">b5fed3c</text>
-<text x="157.5" y="512">69aa11b</text>
-<text x="260.0" y="512">ac94f2c</text>
-<text x="362.5" y="512">3b21e76</text>
-<text x="465.0" y="512">8b65e4b</text>
-<text x="567.5" y="512">d39f356</text>
-<text x="670.0" y="512">254ebba</text>
-<text x="772.5" y="512">d0649a9</text>
-<text x="875.0" y="512">4d15a51</text>
+<text x="146.11111111111111" y="512">69aa11b</text>
+<text x="237.22222222222223" y="512">ac94f2c</text>
+<text x="328.3333333333333" y="512">3b21e76</text>
+<text x="419.44444444444446" y="512">8b65e4b</text>
+<text x="510.55555555555554" y="512">d39f356</text>
+<text x="601.6666666666666" y="512">254ebba</text>
+<text x="692.7777777777778" y="512">d0649a9</text>
+<text x="783.8888888888889" y="512">4d15a51</text>
+<text x="875.0" y="512">21e5384</text>
 <text x="650" y="97">P95: blue · P99: red</text>
 <text x="28" y="548">Missing responses are excluded from RTT. Read latency together with response rate.</text>
 <text x="28" y="585">Commit</text>
@@ -156,4 +164,10 @@
 <text x="330" y="807">120.6</text>
 <text x="650" y="807">-38.03%</text>
 <text x="820" y="807">100.000</text>
+<text x="28" y="831">21e53843fb5c</text>
+<text x="180" y="831">169.2</text>
+<text x="480" y="831">+55.66%</text>
+<text x="330" y="831">194.1</text>
+<text x="650" y="831">+60.95%</text>
+<text x="820" y="831">100.000</text>
 </svg>
