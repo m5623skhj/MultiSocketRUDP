@@ -37,7 +37,7 @@
     <ClCompile Include="RUDPPacketProcessor.cpp" />
     <ClCompile Include="RUDPSession.cpp" />
     <ClCompile Include="RUDPSessionBroker.cpp" />
-    <ClCompile Include="RUDPSessionFunctionDelegate.cpp" />
+    <ClCompile Include="RUDPSessionAccess.cpp" />
     <ClCompile Include="RUDPSessionManager.cpp" />
     <ClCompile Include="RUDPThreadManager.cpp" />
     <ClCompile Include="RetransmissionTimeoutEstimator.cpp" />
@@ -57,7 +57,11 @@
     <ClInclude Include="IIOHandler.h" />
     <ClInclude Include="IOContext.h" />
     <ClInclude Include="IRIOManager.h" />
-    <ClInclude Include="ISessionDelegate.h" />
+    <ClInclude Include="ISessionRIOInitAccess.h" />
+    <ClInclude Include="ISessionLifecycleAccess.h" />
+    <ClInclude Include="ISessionPacketProcessingAccess.h" />
+    <ClInclude Include="ISessionSendRecvAccess.h" />
+    <ClInclude Include="ISessionReservationAccess.h" />
     <ClInclude Include="LogExtension.h" />
     <ClInclude Include="MemoryTracer.h" />
     <ClInclude Include="MultiSocketRUDPCore.h" />
@@ -71,7 +75,7 @@
     <ClInclude Include="RUDPPacketProcessor.h" />
     <ClInclude Include="RUDPSession.h" />
     <ClInclude Include="RUDPSessionBroker.h" />
-    <ClInclude Include="RUDPSessionFunctionDelegate.h" />
+    <ClInclude Include="RUDPSessionAccess.h" />
     <ClInclude Include="RUDPSessionManager.h" />
     <ClInclude Include="RUDPThreadManager.h" />
     <ClInclude Include="RetransmissionScheduler.h" />

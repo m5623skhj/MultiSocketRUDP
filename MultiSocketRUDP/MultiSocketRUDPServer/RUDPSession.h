@@ -19,8 +19,9 @@ namespace MultiSocketRUDP
 }
 
 class MultiSocketRUDPCore;
-class RUDPSessionFunctionDelegate;
-class RUDPIOHandler;
+class RUDPSessionAccess;
+class ISessionLifecycleAccess;
+class ISessionSendRecvAccess;
 class IPacket;
 
 struct SendPacketInfo;
@@ -30,8 +31,9 @@ struct IOContext;
 class RUDPSession
 {
 	friend MultiSocketRUDPCore;
-	friend RUDPSessionFunctionDelegate;
-	friend RUDPIOHandler;
+	friend RUDPSessionAccess;
+	friend ISessionLifecycleAccess;
+	friend ISessionSendRecvAccess;
 	friend class RUDPSessionBehaviorAccess;
 
 protected:
@@ -58,7 +60,6 @@ public:
 	// True means accepted locally, including replacement of the oldest unsent packet.
 	bool SendUnreliablePacket(IPacket& packet);
 	[[nodiscard]] SessionSendContext::UnreliableQueueStats GetUnreliableQueueStats();
-	bool OnUnreliablePacket(NetBuffer& packet);
 
 	ThreadIdType GetThreadId() const;
 
@@ -160,6 +161,8 @@ private:
 	[[nodiscard]]
 	bool OnRecvPacket(NetBuffer& recvPacket);
 	[[nodiscard]]
+	bool OnUnreliablePacket(NetBuffer& packet);
+	[[nodiscard]]
 	bool ProcessPacket(NetBuffer& recvPacket, PacketSequence recvPacketSequence);
 	[[nodiscard]]
 	static bool IsOlderRecvSequence(PacketSequence sequence, PacketSequence expectedSequence) noexcept;
@@ -188,8 +191,6 @@ public:
 	sockaddr_in GetSocketAddress() const;
 	[[nodiscard]]
 	SOCKADDR_INET GetSocketAddressInet() const;
-	[[nodiscard]]
-	SOCKADDR_INET& GetSocketAddressInetRef();
 	// ----------------------------------------
 	// @brief 세션이 현재 연결 상태인지 확인합니다.
 	// @return 연결 상태이면 true, 아니면 false

@@ -66,24 +66,24 @@ Common/
 // RUDPSessionBroker::InitSessionCrypto
 bool InitSessionCrypto(RUDPSession& session) const
 {
-    // ① delegate를 통해 sessionKey/sessionSalt 생성 및 저장
+    // ① sessionAccess를 통해 sessionKey/sessionSalt 생성 및 저장
     if (!GenerateSessionKey(session) || !GenerateSaltKey(session)) return false;
 
     // ② 현재 구현은 기존 키 핸들이 없을 때 키 오브젝트 버퍼를 할당한다.
-    if (sessionDelegate.GetSessionKeyHandle(session) == nullptr) {
-        sessionDelegate.SetSessionKeyObjectBuffer(
+    if (sessionAccess.GetSessionKeyHandle(session) == nullptr) {
+        sessionAccess.SetSessionKeyObjectBuffer(
             session,
             new unsigned char[CryptoHelper::GetTLSInstance().GetKeyObjectSize()]);
     }
 
     // ③ BCrypt 키 핸들을 생성해 세션에 저장하고 결과를 확인한다.
-    sessionDelegate.SetSessionKeyHandle(
+    sessionAccess.SetSessionKeyHandle(
         session,
         CryptoHelper::GetTLSInstance().GetSymmetricKeyHandle(
-            sessionDelegate.GetSessionKeyObjectBuffer(session),
-            const_cast<unsigned char*>(sessionDelegate.GetSessionKey(session))));
+            sessionAccess.GetSessionKeyObjectBuffer(session),
+            const_cast<unsigned char*>(sessionAccess.GetSessionKey(session))));
 
-    return sessionDelegate.GetSessionKeyHandle(session) != nullptr;
+    return sessionAccess.GetSessionKeyHandle(session) != nullptr;
 }
 ```
 

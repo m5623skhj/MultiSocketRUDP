@@ -93,6 +93,8 @@ static WORD GetPayloadLength(const NetBuffer& buffer)
 
 ## 3. ProcessByPacketType — 타입별 분기 전체
 
+패킷 처리기는 `ISessionPacketProcessingAccess`를 통해 세션의 비공개 함수에 접근한다. 클라이언트가 보낸 종료 패킷은 인증 후 `sessionAccess.Disconnect`로 전달한다. 데이터 처리에 실패하면 공개 함수 `session.DoDisconnect(DISCONNECT_REASON::BY_ERROR)`를 호출한다.
+
 ```cpp
 void RUDPPacketProcessor::ProcessByPacketType(
     RUDPSession& session,
@@ -102,108 +104,95 @@ void RUDPPacketProcessor::ProcessByPacketType(
     PACKET_TYPE packetType;
     recvPacket >> packetType;
 
-    // 세션 암호화 컨텍스트 획득
-    const auto* sessionSalt      = sessionDelegate.GetSessionSalt(session);
-    const auto& sessionKeyHandle = sessionDelegate.GetSessionKeyHandle(session);
+    bool isCorePacket = true;
+    auto direction = PACKET_DIRECTION::CLIENT_TO_SERVER;
 
-    switch (static_cast<PACKET_TYPE>(packetTypeByte)) {
+    const auto sessionKeyHandle = sessionAccess.GetSessionKeyHandle(session);
+    const auto sessionSalt = sessionAccess.GetSessionSalt(session);
+    if (sessionKeyHandle == nullptr || sessionSalt == nullptr)
+    {
+        LOG_ERROR("Session key or salt is nullptr in RUDPPacketProcessor::ProcessByPacketType()");
+        return;
+    }
 
-    // ────────────────────────────────────────────────────────
+    switch (packetType)
+    {
     case PACKET_TYPE::CONNECT_TYPE:
     {
-        // sessionSalt가 null이면 InitReserveSession이 완료 안 됨
-        if (sessionSalt == nullptr) {
-            LOG_ERROR("CONNECT_TYPE received but session not initialized");
-            break;
+        DECODE_PACKET()
+
+        if (sessionAccess.TryConnect(session, recvPacket, clientAddr))
+        {
+            sessionManager.IncrementConnectedCount();
         }
-
-        constexpr bool isCorePacket = true;
-        auto dir = PACKET_DIRECTION::CLIENT_TO_SERVER;
-        DECODE_PACKET()  // 실패 시 break
-
-        if (!session.TryConnect(recvPacket, clientAddr)) {
-            LOG_ERROR(std::format("TryConnect failed. SessionId={}",
-                session.GetSessionId()));
-            break;
-        }
-
-        sessionManager.IncrementConnectedCount();
-        LOG_DEBUG(std::format("Client connected. SessionId={}",
-            session.GetSessionId()));
         break;
     }
-
-    // ────────────────────────────────────────────────────────
     case PACKET_TYPE::DISCONNECT_TYPE:
     {
-        if (!session.CanProcessPacket(clientAddr)) break;
-
-        constexpr bool isCorePacket = true;
-        auto dir = PACKET_DIRECTION::CLIENT_TO_SERVER;
-        DECODE_PACKET()
-
-        session.DoDisconnect(DISCONNECT_REASON::NORMAL);
-        LOG_DEBUG(std::format("Client disconnected (DISCONNECT_TYPE). SessionId={}",
-            session.GetSessionId()));
-        break;
-    }
-
-    // ────────────────────────────────────────────────────────
-    case PACKET_TYPE::SEND_TYPE:
-    {
-        if (!session.CanProcessPacket(clientAddr)) break;
-        if (session.IsReleasing()) break;
-
-        constexpr bool isCorePacket = false;  // PacketId 포함
-        auto dir = PACKET_DIRECTION::CLIENT_TO_SERVER;
-        DECODE_PACKET()
-
-        if (!session.OnRecvPacket(recvPacket)) {
-            // 순서 보장 큐 가득 참 또는 ProcessPacket 실패
-            session.DoDisconnect(DISCONNECT_REASON::BY_ERROR);
+        if (not sessionAccess.CanProcessPacket(session, clientAddr))
+        {
             break;
         }
+        DECODE_PACKET()
 
-        // TPS 카운터
-        tps.fetch_add(1, std::memory_order_relaxed);
+        sessionAccess.Disconnect(session, recvPacket);
         break;
     }
-
-    // ────────────────────────────────────────────────────────
     case PACKET_TYPE::UNRELIABLE_SEND_TYPE:
     {
-        if (!session.CanProcessPacket(clientAddr)) break;
-
-        constexpr bool isCorePacket = false;  // PacketId 포함
-        auto dir = PACKET_DIRECTION::CLIENT_TO_SERVER_UNREL;
-        DECODE_PACKET()
-
-        if (!session.OnUnreliablePacket(recvPacket)) {
-            session.DoDisconnect(DISCONNECT_REASON::BY_ERROR);
+        if (not sessionAccess.CanProcessPacket(session, clientAddr))
+        {
             break;
         }
 
-        tps.fetch_add(1, std::memory_order_relaxed);
+        isCorePacket = false;
+        direction = PACKET_DIRECTION::CLIENT_TO_SERVER_UNREL;
+        DECODE_PACKET()
+        if (not sessionAccess.OnUnreliablePacket(session, recvPacket))
+        {
+            session.DoDisconnect(DISCONNECT_REASON::BY_ERROR);
+        }
+        else
+        {
+            tps.fetch_add(1, std::memory_order_relaxed);
+        }
         break;
     }
+    case PACKET_TYPE::SEND_TYPE:
+    {
+        if (not sessionAccess.CanProcessPacket(session, clientAddr))
+        {
+            break;
+        }
+        isCorePacket = false;
+        DECODE_PACKET()
 
-    // ────────────────────────────────────────────────────────
+        if (sessionAccess.OnRecvPacket(session, recvPacket))
+        {
+            tps.fetch_add(1, std::memory_order_relaxed);
+        }
+        else
+        {
+            session.DoDisconnect(DISCONNECT_REASON::BY_ERROR);
+        }
+        break;
+    }
     case PACKET_TYPE::SEND_REPLY_TYPE:
     case PACKET_TYPE::HEARTBEAT_REPLY_TYPE:
     {
-        if (!session.CanProcessPacket(clientAddr)) break;
+        if (not sessionAccess.CanProcessPacket(session, clientAddr))
+        {
+            break;
+        }
 
-        constexpr bool isCorePacket = true;
-        auto dir = PACKET_DIRECTION::CLIENT_TO_SERVER_REPLY;
+        direction = PACKET_DIRECTION::CLIENT_TO_SERVER_REPLY;
         DECODE_PACKET()
 
-        session.OnSendReply(recvPacket);
+        sessionAccess.OnSendReply(session, recvPacket);
         break;
     }
-
-    // ────────────────────────────────────────────────────────
     default:
-        LOG_ERROR(std::format("Unknown packet type: {}", packetTypeByte));
+        LOG_ERROR(std::format("Invalid packet type received: {}", static_cast<int>(packetType)));
         break;
     }
 }
@@ -217,13 +206,13 @@ void RUDPPacketProcessor::ProcessByPacketType(
 #define DECODE_PACKET() \
     if (!PacketCryptoHelper::DecodePacket( \
             recvPacket, sessionSalt, SESSION_SALT_SIZE, \
-            sessionKeyHandle, isCorePacket, dir)) \
+            sessionKeyHandle, isCorePacket, direction)) \
     { \
         break; \
     } \
     else \
     { \
-        sessionDelegate.RefreshLastRecvPacketTime(session, GetTickCount64()); \
+        sessionAccess.RefreshLastRecvPacketTime(session, GetTickCount64()); \
     }
 ```
 
@@ -333,15 +322,15 @@ std::thread monitor([&]() {
 ```cpp
 class RUDPPacketProcessor {
     RUDPSessionManager& sessionManager;
-    ISessionDelegate& sessionDelegate;
+    ISessionPacketProcessingAccess& sessionAccess;
 
     std::atomic<int32_t> tps{ 0 };
 public:
     RUDPPacketProcessor(
         RUDPSessionManager& inSessionManager,
-        ISessionDelegate& inSessionDelegate)
+        ISessionPacketProcessingAccess& inSessionAccess)
         : sessionManager(inSessionManager)
-        , sessionDelegate(inSessionDelegate)
+        , sessionAccess(inSessionAccess)
     {}
 };
 ```

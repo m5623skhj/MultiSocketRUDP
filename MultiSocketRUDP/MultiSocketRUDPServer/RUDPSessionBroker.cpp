@@ -4,7 +4,7 @@
 #include "CoreAccess.h"
 #include "LogExtension.h"
 #include "Logger.h"
-#include "ISessionDelegate.h"
+#include "ISessionReservationAccess.h"
 #include "../Common/Crypto/CryptoHelper.h"
 #include "../Common/PacketCrypto/PacketCryptoHelper.h"
 #include <string_view>
@@ -136,10 +136,10 @@ namespace
 
 RUDPSessionBroker::RUDPSessionBroker(
 	MultiSocketRUDPCore& inCore,
-	ISessionDelegate& inSessionDelegate,
+	ISessionReservationAccess& inSessionAccess,
 	TLSHelper::ServerCertificateConfig inServerCertificateConfig)
 	: core(inCore)
-	, sessionDelegate(inSessionDelegate)
+	, sessionAccess(inSessionAccess)
 	, serverCertificateConfig(std::move(inServerCertificateConfig))
 {
 }
@@ -455,7 +455,7 @@ void RUDPSessionBroker::HandleClientConnection(const PendingConnection& inConnec
 	{
 		if (session != nullptr)
 		{
-			sessionDelegate.AbortReservedSession(*session);
+			sessionAccess.AbortReservedSession(*session);
 		}
 	}
 	else if (inConnection.traceEnabled)
@@ -537,14 +537,14 @@ RUDPSession* RUDPSessionBroker::ReserveSession(OUT NetBuffer& sendBuffer, const 
 	if (connectResultCode == CONNECT_RESULT_CODE::SUCCESS && session != nullptr)
 	{
 		SetSessionInfoToBuffer(*session, rudpServerIP, sendBuffer);
-		sessionDelegate.SetSessionReservedTime(*session, GetTickCount64());
+		sessionAccess.SetSessionReservedTime(*session, GetTickCount64());
 		if (inTraceEnabled)
 		{
 			try
 			{
 				PortType port{};
 				SessionIdType sessionId{};
-				sessionDelegate.GetServerPortAndSessionId(*session, port, sessionId);
+				sessionAccess.GetServerPortAndSessionId(*session, port, sessionId);
 				LogBrokerProgress(inConnectionId, "rudp_reserved", 0, 0,
 					std::format("; udp_port={}; rudp_session={}", port, sessionId));
 			}
@@ -557,7 +557,7 @@ RUDPSession* RUDPSessionBroker::ReserveSession(OUT NetBuffer& sendBuffer, const 
 		{
 			if (session->IsReserved())
 			{
-				sessionDelegate.AbortReservedSession(*session);
+				sessionAccess.AbortReservedSession(*session);
 			}
 			else
 			{
@@ -587,16 +587,16 @@ bool RUDPSessionBroker::InitSessionCrypto(OUT RUDPSession& session) const
 		return false;
 	}
 
-	if (sessionDelegate.GetSessionKeyHandle(session) == nullptr)
+	if (sessionAccess.GetSessionKeyHandle(session) == nullptr)
 	{
-		sessionDelegate.SetSessionKeyObjectBuffer(session, new unsigned char[CryptoHelper::GetTLSInstance().GetKeyObjectSize()]);
+		sessionAccess.SetSessionKeyObjectBuffer(session, new unsigned char[CryptoHelper::GetTLSInstance().GetKeyObjectSize()]);
 	}
 
-	sessionDelegate.SetSessionKeyHandle(session, 
+	sessionAccess.SetSessionKeyHandle(session,
 		CryptoHelper::GetTLSInstance().GetSymmetricKeyHandle(
-			sessionDelegate.GetSessionKeyObjectBuffer(session),
-			const_cast<unsigned char*>(sessionDelegate.GetSessionKey(session))));
-	if (sessionDelegate.GetSessionKeyHandle(session) == nullptr)
+			sessionAccess.GetSessionKeyObjectBuffer(session),
+			const_cast<unsigned char*>(sessionAccess.GetSessionKey(session))));
+	if (sessionAccess.GetSessionKeyHandle(session) == nullptr)
 	{
 		LOG_ERROR("InitSessionCrypto failed : GetSymmetricKeyHandle failed");
 		return false;
@@ -609,7 +609,7 @@ bool RUDPSessionBroker::GenerateSessionKey(OUT RUDPSession& session) const
 {
 	if (const auto bytes = CryptoHelper::GenerateSecureRandomBytes(SESSION_KEY_SIZE); bytes.has_value())
 	{
-		sessionDelegate.SetSessionKey(session, bytes->data());
+		sessionAccess.SetSessionKey(session, bytes->data());
 		return true;
 	}
 
@@ -620,7 +620,7 @@ bool RUDPSessionBroker::GenerateSaltKey(OUT RUDPSession& session) const
 {
 	if (const auto bytes = CryptoHelper::GenerateSecureRandomBytes(SESSION_SALT_SIZE); bytes.has_value())
 	{
-		sessionDelegate.SetSessionSalt(session, bytes->data());
+		sessionAccess.SetSessionSalt(session, bytes->data());
 		return true;
 	}
 
@@ -631,12 +631,12 @@ void RUDPSessionBroker::SetSessionInfoToBuffer(const RUDPSession& session, const
 {
 	PortType targetPort;
 	SessionIdType sessionId;
-	sessionDelegate.GetServerPortAndSessionId(session, targetPort, sessionId);
+	sessionAccess.GetServerPortAndSessionId(session, targetPort, sessionId);
 
 	//Send rudp session information packet to client
 	buffer << rudpServerIP << targetPort << sessionId;
-	buffer.WriteBuffer(sessionDelegate.GetSessionKey(session), SESSION_KEY_SIZE);
-	buffer.WriteBuffer(sessionDelegate.GetSessionSalt(session), SESSION_SALT_SIZE);
+	buffer.WriteBuffer(sessionAccess.GetSessionKey(session), SESSION_KEY_SIZE);
+	buffer.WriteBuffer(sessionAccess.GetSessionSalt(session), SESSION_SALT_SIZE);
 }
 
 bool RUDPSessionBroker::SendSessionInfoToClient(const SOCKET& clientSocket, TLSHelper::TLSHelperServer& localTlsHelper,

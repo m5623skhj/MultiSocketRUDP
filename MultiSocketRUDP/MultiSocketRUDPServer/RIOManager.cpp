@@ -3,12 +3,12 @@
 #include "RUDPSession.h"
 #include "Logger.h"
 #include "LogExtension.h"
-#include "RUDPSessionFunctionDelegate.h"
+#include "ISessionRIOInitAccess.h"
 #include "../Common/etc/UtilFunc.h"
 #include <limits>
 
-RIOManager::RIOManager(ISessionDelegate& inSessionDelegate)
-	: sessionDelegate(inSessionDelegate)
+RIOManager::RIOManager(ISessionRIOInitAccess& inSessionAccess)
+	: sessionAccess(inSessionAccess)
 {
 }
 
@@ -130,7 +130,7 @@ bool RIOManager::InitializeSessionRIO(RUDPSession& session, const ThreadIdType t
 
 	const RIO_CQ recvCQ = rioCompletionQueues[threadId];
 	const RIO_CQ sendCQ = rioCompletionQueues[threadId];
-	if (not sessionDelegate.InitializeSessionRIO(session, GetRIOFunctionTable(), recvCQ, sendCQ))
+	if (not sessionAccess.InitializeSessionRIO(session, GetRIOFunctionTable(), recvCQ, sendCQ))
 	{
 		LOG_ERROR("Failed to initialize RIO for session");
 		return false;

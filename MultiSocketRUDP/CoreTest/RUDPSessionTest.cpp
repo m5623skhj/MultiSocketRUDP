@@ -241,7 +241,7 @@ TEST_F(SessionSendOrderTest, UnreliableReceiveSkipsGapsAndDropsOldOrDuplicateWit
 		NetBuffer buffer;
 		buffer.Init();
 		buffer << sequence << LifecycleContentPacket::PACKET_ID << static_cast<unsigned int>(sequence);
-		ASSERT_TRUE(session.OnUnreliablePacket(buffer));
+		ASSERT_TRUE(RUDPSessionBehaviorAccess::OnUnreliablePacket(session, buffer));
 	}
 	EXPECT_EQ(received, (std::vector<unsigned int>{ 5, 8, 9 }));
 	EXPECT_EQ(RUDPSessionBehaviorAccess::GetReceiveWindowEnd(session), originalWindow);
@@ -251,7 +251,7 @@ TEST_F(SessionSendOrderTest, UnreliableReceiveSkipsGapsAndDropsOldOrDuplicateWit
 	NetBuffer buffer;
 	buffer.Init();
 	buffer << PacketSequence{ 1 } << LifecycleContentPacket::PACKET_ID << 1u;
-	ASSERT_TRUE(session.OnUnreliablePacket(buffer));
+	ASSERT_TRUE(RUDPSessionBehaviorAccess::OnUnreliablePacket(session, buffer));
 	EXPECT_EQ(received.back(), 1u);
 }
 

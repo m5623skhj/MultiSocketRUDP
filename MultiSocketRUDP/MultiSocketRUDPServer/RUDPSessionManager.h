@@ -3,7 +3,7 @@
 
 #include "RUDPSession.h"
 
-class ISessionDelegate;
+class ISessionLifecycleAccess;
 class MultiSocketRUDPCore;
 // ----------------------------------------
 // @brief RUDPSession 객체를 생성하는 데 사용되는 팩토리 함수의 타입 정의입니다.
@@ -41,9 +41,9 @@ public:
 	// 최대 세션 수와 RUDP 코어 참조를 받아 초기화합니다.
 	// @param inMaxSessionSize 관리할 최대 세션의 수입니다.
 	// @param inCore RUDP 코어 인스턴스에 대한 참조입니다.
-	// @param inSessionDelegate 세션 내부 동작에 접근할 위임 인터페이스입니다.
+	// @param inSessionAccess 세션 초기화와 생명주기 관리에 사용하는 접근 인터페이스입니다.
 	// ----------------------------------------
-	explicit RUDPSessionManager(const unsigned short inMaxSessionSize, MultiSocketRUDPCore& inCore, ISessionDelegate& inSessionDelegate);
+	explicit RUDPSessionManager(const unsigned short inMaxSessionSize, MultiSocketRUDPCore& inCore, ISessionLifecycleAccess& inSessionAccess);
 	// ----------------------------------------
 	// @brief RUDPSessionManager 클래스의 소멸자입니다.
 	// 관리 중인 모든 세션을 정리하고 리소스를 해제합니다.
@@ -200,5 +200,5 @@ private:
 
 	bool isInitialized{};
 	MultiSocketRUDPCore& core;
-	ISessionDelegate& sessionDelegate;
+	ISessionLifecycleAccess& sessionAccess;
 };

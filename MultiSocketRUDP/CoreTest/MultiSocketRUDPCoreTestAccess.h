@@ -43,8 +43,8 @@ public:
 	// Use the real release pipeline with unregistered RIO buffers and no network threads.
 	static bool InitializeReleasePool(MultiSocketRUDPCore& core, SessionFactoryFunc factory)
 	{
-		core.rioManager = std::make_unique<RIOManager>(core.sessionDelegate);
-		core.sessionManager = std::make_unique<RUDPSessionManager>(2, core, core.sessionDelegate);
+		core.rioManager = std::make_unique<RIOManager>(core.sessionAccess);
+		core.sessionManager = std::make_unique<RUDPSessionManager>(2, core, core.sessionAccess);
 		return core.sessionManager->Initialize(1, std::move(factory));
 	}
 
@@ -105,8 +105,8 @@ public:
 		}
 		core.recvLogicThreadEventHandles.push_back(eventHandle);
 		core.recvIOCompletedContexts.push_back(std::make_unique<MultiSocketRUDPCore::RecvIOCompletedQueue>());
-		core.sessionManager = std::make_unique<RUDPSessionManager>(1, core, core.sessionDelegate);
-		core.packetProcessor = std::make_unique<RUDPPacketProcessor>(*core.sessionManager, core.sessionDelegate);
+		core.sessionManager = std::make_unique<RUDPSessionManager>(1, core, core.sessionAccess);
+		core.packetProcessor = std::make_unique<RUDPPacketProcessor>(*core.sessionManager, core.sessionAccess);
 		return true;
 	}
 

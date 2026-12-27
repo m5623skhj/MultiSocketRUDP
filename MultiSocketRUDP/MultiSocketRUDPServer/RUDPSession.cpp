@@ -900,11 +900,6 @@ SOCKADDR_INET RUDPSession::GetSocketAddressInet() const
 	return clientSockAddrInet;
 }
 
-SOCKADDR_INET& RUDPSession::GetSocketAddressInetRef()
-{
-	return clientSockAddrInet;
-}
-
 bool RUDPSession::IsConnected() const
 {
 	return stateMachine.IsConnected();

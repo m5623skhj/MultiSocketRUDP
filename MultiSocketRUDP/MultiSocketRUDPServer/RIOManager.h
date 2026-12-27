@@ -6,7 +6,7 @@
 #include "../Common/etc/CoreType.h"
 
 class RUDPSession;
-class ISessionDelegate;
+class ISessionRIOInitAccess;
 
 // ----------------------------------------
 // @brief RIO 함수 테이블, 워커별 완료 큐 및 등록 버퍼의 수명을 관리하는 구현체입니다.
@@ -15,7 +15,7 @@ class ISessionDelegate;
 class RIOManager : public IRIOManager
 {
 public:
-	explicit RIOManager(ISessionDelegate& inSessionDelegate);
+	explicit RIOManager(ISessionRIOInitAccess& inSessionAccess);
 	~RIOManager();
 
 public:
@@ -86,7 +86,7 @@ private:
 	void CleanupRegisteredBuffers();
 
 private:
-	ISessionDelegate& sessionDelegate;
+	ISessionRIOInitAccess& sessionAccess;
 
 	RIO_EXTENSION_FUNCTION_TABLE rioFunctionTable{};
 	std::vector<RIO_CQ> rioCompletionQueues;

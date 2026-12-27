@@ -2,12 +2,12 @@
 #include "RUDPSessionManager.h"
 #include "Logger.h"
 #include "LogExtension.h"
-#include "RUDPSessionFunctionDelegate.h"
+#include "ISessionLifecycleAccess.h"
 
-RUDPSessionManager::RUDPSessionManager(const unsigned short inMaxSessionSize, MultiSocketRUDPCore& inCore, ISessionDelegate& inSessionDelegate)
+RUDPSessionManager::RUDPSessionManager(const unsigned short inMaxSessionSize, MultiSocketRUDPCore& inCore, ISessionLifecycleAccess& inSessionAccess)
     : maxSessionSize(inMaxSessionSize)
     , core(inCore)
-	, sessionDelegate(inSessionDelegate)
+	, sessionAccess(inSessionAccess)
 {
 }
 
@@ -140,7 +140,7 @@ SESSION_RELEASE_RESULT RUDPSessionManager::FinalizeRelease(const SessionReleaseR
 
 		auto& session = *sessionList[sessionId];
 		disconnectedReason = session.GetDisconnectedReason();
-		sessionDelegate.InitializeSession(session);
+		sessionAccess.InitializeSession(session);
 		unusedSessionIdList.emplace_back(sessionId);
 		unusedSessionIdSet.emplace(sessionId);
 	}
@@ -206,7 +206,7 @@ void RUDPSessionManager::CloseAllSessions()
 
 		if (session->IsReserved())
 		{
-			sessionDelegate.AbortReservedSession(*session);
+			sessionAccess.AbortReservedSession(*session);
 		}
 	
 		if (session->IsConnected())
@@ -235,7 +235,7 @@ void RUDPSessionManager::ClearAllSessions()
 			continue;
 		}
 
-		sessionDelegate.RecvContextReset(*session);
+		sessionAccess.RecvContextReset(*session);
 		delete session;
 	}
 
@@ -318,14 +318,14 @@ void RUDPSessionManager::HeartbeatCheck(const unsigned long long now) const
 
 		if (session->IsConnected() == true)
 		{
-			sessionDelegate.SendHeartbeatPacket(*session, now);
+			sessionAccess.SendHeartbeatPacket(*session, now);
 		}
 		else if (session->IsReserved() == true)
 		{
 			// Abort reservations that did not connect before the configured timeout.
-			if (sessionDelegate.CheckReservedSessionTimeout(*session, now) == true)
+			if (sessionAccess.CheckReservedSessionTimeout(*session, now) == true)
 			{
-				sessionDelegate.AbortReservedSession(*session);
+				sessionAccess.AbortReservedSession(*session);
 			}
 		}
 	}
@@ -353,15 +353,15 @@ bool RUDPSessionManager::CreateSessionPool()
 			}
 
 			// A session queues release requests on its own Core, which must own this pool.
-			if (not RUDPSessionFunctionDelegate::IsOwnedByCore(*session, core))
+			if (not ISessionLifecycleAccess::IsOwnedByCore(*session, core))
 			{
 				LOG_ERROR(std::format("Session {} belongs to a different Core", sessionIndex));
 				return false;
 			}
 
-			sessionDelegate.SetSessionId(*session, static_cast<SessionIdType>(sessionIndex));
-			sessionDelegate.SetThreadId(*session, sessionIndex % numOfWorkerThreads);
-			sessionDelegate.InitializeSession(*session);
+			sessionAccess.SetSessionId(*session, static_cast<SessionIdType>(sessionIndex));
+			sessionAccess.SetThreadId(*session, sessionIndex % numOfWorkerThreads);
+			sessionAccess.InitializeSession(*session);
 			newSessionList.emplace_back(session.get());
 			newUnusedSessionIdList.emplace_back(static_cast<SessionIdType>(sessionIndex));
 			newUnusedSessionIdSet.emplace(static_cast<SessionIdType>(sessionIndex));

@@ -6,7 +6,7 @@
 #include "IOContext.h"
 #include "PacketSequenceSetKey.h"
 #include "RecvBuffer.h"
-#include "MockSessionDelegate.h"
+#include "MockSessionAccess.h"
 #include "RIOManager.h"
 #include "RUDPIOHandler.h"
 #include "MultiSocketRUDPCore.h"
@@ -115,8 +115,8 @@ TEST(DatagramLossSimulatorTest, SameSeedReproducesEachDirection)
 // ------------------------------------------------------------
 TEST(RIOManagerTest, OperationsBeforeInitializeReturnSafeGuardValues)
 {
-	MockSessionDelegate delegate;
-	RIOManager manager(delegate);
+	MockSessionAccess sessionAccess;
+	RIOManager manager(sessionAccess);
 	char buffer[8]{};
 	RIORESULT result{};
 	IOContext context;

@@ -26,7 +26,7 @@
 ```
 RUDPIOHandler
  ├── IRIOManager&           ← RIOReceiveEx / RIOSendEx 호출
- ├── ISessionDelegate&      ← 세션 내부 접근 (shared_ptr 없이 인터페이스)
+ ├── ISessionSendRecvAccess&      ← 세션 내부 접근 (shared_ptr 없이 인터페이스)
  ├── CTLSMemoryPool<IOContext>&  ← Send IOContext TLS 풀 (lock-free)
  ├── vector<unique_ptr<RetransmissionScheduler>>& retransmissionSchedulers[N]
  │    └── thread별 재전송 heap, waitable timer, wake event
@@ -39,8 +39,8 @@ RUDPIOHandler
 
 ### 공개 함수
 
-#### `RUDPIOHandler(MultiSocketRUDPCore& inCore, IRIOManager& inRioManager, ISessionDelegate& inSessionDelegate, CTLSMemoryPool<IOContext>& contextPool, std::vector<std::unique_ptr<RetransmissionScheduler>>& retransmissionSchedulers, BYTE inMaxHoldingPacketQueueSize, unsigned int inRetransmissionMs, unsigned int inSimulatedPacketLossPercent, int inSimulatedPacketLossSeed)`
-- 생성 시 소유 Core, RIO 매니저, 세션 delegate, IOContext 풀과 스레드별 재전송 scheduler를 참조로 받는다. Core는 IO 핸들러보다 오래 유지되어야 한다.
+#### `RUDPIOHandler(MultiSocketRUDPCore& inCore, IRIOManager& inRioManager, ISessionSendRecvAccess& inSessionAccess, CTLSMemoryPool<IOContext>& contextPool, std::vector<std::unique_ptr<RetransmissionScheduler>>& retransmissionSchedulers, BYTE inMaxHoldingPacketQueueSize, unsigned int inRetransmissionMs, unsigned int inSimulatedPacketLossPercent, int inSimulatedPacketLossSeed)`
+- 생성 시 소유 Core, RIO 매니저, 세션 접근 인터페이스, IOContext 풀과 스레드별 재전송 scheduler를 참조로 받는다. Core는 IO 핸들러보다 오래 유지되어야 한다.
 - 재전송 기본 주기와 테스트용 datagram 손실 시뮬레이션 설정도 생성 시점에 고정된다.
 
 #### `bool IOCompleted(IOContext* context, ULONG transferred, BYTE threadId, LONG status) const`
@@ -100,16 +100,16 @@ bool DoRecv(RUDPSession& session) const override;
 
 ```cpp
 {
-    std::shared_lock lock(sessionDelegate.GetSocketMutex(session));
+    std::shared_lock lock(sessionAccess.GetSocketMutex(session));
     if (session.IsReleasing()) return true;
-    if (sessionDelegate.GetSocket(session) == INVALID_SOCKET) return false;
+    if (sessionAccess.GetSocket(session) == INVALID_SOCKET) return false;
 
-    auto& recvBuffer = sessionDelegate.GetRecvBuffer(session);
+    auto& recvBuffer = sessionAccess.GetRecvBuffer(session);
     while (IOContext* context = recvBuffer.AcquireFreeRecvContext()) {
         context->ownerSessionGeneration = session.GetSessionGeneration();
         recvBuffer.BeginRecvIo();
         if (!rioManager.RIOReceiveEx(
-                sessionDelegate.GetRecvRIORQ(session),
+                sessionAccess.GetRecvRIORQ(session),
                 context, 1,
                 &context->localAddrRIOBuffer,
                 &context->clientAddrRIOBuffer,
@@ -199,11 +199,11 @@ std::pair<bool, unsigned int> RUDPIOHandler::MakeSendStream(
 
 ```cpp
 {
-    auto& packetSequenceSet = sessionDelegate.GetCachedSequenceSet(session);
+    auto& packetSequenceSet = sessionAccess.GetCachedSequenceSet(session);
     packetSequenceSet.clear();
 
     unsigned int totalSendSize = 0;
-    const size_t bufferCount = sessionDelegate.GetSendPacketInfoQueueSize(session);
+    const size_t bufferCount = sessionAccess.GetSendPacketInfoQueueSize(session);
 
     // ① reserved slot에 남은 패킷을 먼저 적재
     if (ReservedSendPacketInfoToStream(session, packetSequenceSet, totalSendSize, threadId)
@@ -295,7 +295,7 @@ bool RUDPIOHandler::IOCompleted(
         if (context->ioType == RIO_OPERATION_TYPE::OP_RECV)
             ReleaseRecvContext(context);
         else {
-            sessionDelegate.GetSendIOMode(*session).store(IO_MODE::IO_NONE_SENDING);
+            sessionAccess.GetSendIOMode(*session).store(IO_MODE::IO_NONE_SENDING);
             contextPool.Free(context);
         }
         if (status == WSA_OPERATION_ABORTED && session->IsReleasing())
@@ -416,7 +416,7 @@ bool RUDPIOHandler::SendIOCompleted(
     auto& session = *context->session;
 
     // ① IO_NONE_SENDING 복원
-    sessionDelegate.GetSendIOMode(session).store(IO_MODE::IO_NONE_SENDING);
+    sessionAccess.GetSendIOMode(session).store(IO_MODE::IO_NONE_SENDING);
 
     // release 중에는 후속 send를 등록하지 않는다.
     if (session.IsReleasing()) {

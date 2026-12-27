@@ -36,7 +36,7 @@ RIO API의 알림 지원과 현재 구현의 폴링 선택은 구분한다. 폴�
 class RIOManager {
     RIO_EXTENSION_FUNCTION_TABLE rioFunctionTable;    // RIO API 함수 포인터
     std::vector<RIO_CQ> rioCompletionQueues;          // 스레드당 완료 큐 (N개)
-    ISessionDelegate& sessionDelegate;
+    ISessionRIOInitAccess& sessionAccess;
 };
 ```
 
@@ -169,8 +169,8 @@ bool RIOManager::InitializeSessionRIO(
 {
     RIO_CQ cq = rioCompletionQueues[threadId];  // 이 세션이 사용할 완료 큐
 
-    // sessionDelegate를 통해 세션 내부의 RIO 컨텍스트 초기화
-    return sessionDelegate.InitializeSessionRIO(session, rioFunctionTable, cq, cq);
+    // sessionAccess를 통해 세션 내부의 RIO 컨텍스트 초기화
+    return sessionAccess.InitializeSessionRIO(session, rioFunctionTable, cq, cq);
     // recv CQ = send CQ = 같은 큐 (IO Worker Thread 하나가 양방향 처리)
 }
 ```
@@ -178,7 +178,7 @@ bool RIOManager::InitializeSessionRIO(
 **세션 내부 `InitializeRIO` 흐름:**
 
 ```cpp
-// SessionRIOContext::Initialize (sessionDelegate를 통해 호출)
+// SessionRIOContext::Initialize (sessionAccess를 통해 호출)
 bool Initialize(
     const RIO_EXTENSION_FUNCTION_TABLE& rioFunc,
     RIO_CQ recvCQ,

@@ -5,9 +5,8 @@
 #include "RUDPSessionManager.h"
 #include "LogExtension.h"
 #include "Logger.h"
-#include "RUDPSessionFunctionDelegate.h"
 #include "../Common/PacketCrypto/PacketCryptoHelper.h"
-#include "ISessionDelegate.h"
+#include "ISessionPacketProcessingAccess.h"
 
 #define DECODE_PACKET() \
     if (not PacketCryptoHelper::DecodePacket(recvPacket, sessionSalt, SESSION_SALT_SIZE, sessionKeyHandle, isCorePacket, direction)) \
@@ -15,13 +14,13 @@
     else \
     { \
         const auto now = GetTickCount64(); \
-        sessionDelegate.RefreshLastRecvPacketTime(session, now); \
+        sessionAccess.RefreshLastRecvPacketTime(session, now); \
     }
 
 RUDPPacketProcessor::RUDPPacketProcessor(RUDPSessionManager& inSessionManager
-	, ISessionDelegate& inSessionDelegate)
+	, ISessionPacketProcessingAccess& inSessionAccess)
 	: sessionManager(inSessionManager)
-	, sessionDelegate(inSessionDelegate)
+	, sessionAccess(inSessionAccess)
 {
 }
 
@@ -33,8 +32,8 @@ void RUDPPacketProcessor::ProcessByPacketType(RUDPSession& session, const sockad
     bool isCorePacket = true;
     auto direction = PACKET_DIRECTION::CLIENT_TO_SERVER;
 
-    const auto sessionKeyHandle = sessionDelegate.GetSessionKeyHandle(session);
-	const auto sessionSalt = sessionDelegate.GetSessionSalt(session);
+    const auto sessionKeyHandle = sessionAccess.GetSessionKeyHandle(session);
+	const auto sessionSalt = sessionAccess.GetSessionSalt(session);
 	if (sessionKeyHandle == nullptr || sessionSalt == nullptr)
 	{
 		LOG_ERROR("Session key or salt is nullptr in RUDPPacketProcessor::ProcessByPacketType()");
@@ -47,7 +46,7 @@ void RUDPPacketProcessor::ProcessByPacketType(RUDPSession& session, const sockad
     {
         DECODE_PACKET()
 
-        if (sessionDelegate.TryConnect(session, recvPacket, clientAddr))
+        if (sessionAccess.TryConnect(session, recvPacket, clientAddr))
         {
 			sessionManager.IncrementConnectedCount();
         }
@@ -55,18 +54,18 @@ void RUDPPacketProcessor::ProcessByPacketType(RUDPSession& session, const sockad
     }
     case PACKET_TYPE::DISCONNECT_TYPE:
     {
-        if (not sessionDelegate.CanProcessPacket(session, clientAddr))
+        if (not sessionAccess.CanProcessPacket(session, clientAddr))
         {
             break;
         }
         DECODE_PACKET()
 
-   		sessionDelegate.Disconnect(session, recvPacket);
+        sessionAccess.Disconnect(session, recvPacket);
         break;
     }
     case PACKET_TYPE::UNRELIABLE_SEND_TYPE:
     {
-        if (not sessionDelegate.CanProcessPacket(session, clientAddr))
+        if (not sessionAccess.CanProcessPacket(session, clientAddr))
         {
             break;
         }
@@ -74,7 +73,7 @@ void RUDPPacketProcessor::ProcessByPacketType(RUDPSession& session, const sockad
         isCorePacket = false;
         direction = PACKET_DIRECTION::CLIENT_TO_SERVER_UNREL;
         DECODE_PACKET()
-        if (not session.OnUnreliablePacket(recvPacket))
+        if (not sessionAccess.OnUnreliablePacket(session, recvPacket))
         {
             session.DoDisconnect(DISCONNECT_REASON::BY_ERROR);
         }
@@ -86,14 +85,14 @@ void RUDPPacketProcessor::ProcessByPacketType(RUDPSession& session, const sockad
     }
     case PACKET_TYPE::SEND_TYPE:
     {
-        if (not sessionDelegate.CanProcessPacket(session, clientAddr))
+        if (not sessionAccess.CanProcessPacket(session, clientAddr))
         {
             break;
         }
         isCorePacket = false;
         DECODE_PACKET()
 
-        if (sessionDelegate.OnRecvPacket(session, recvPacket))
+        if (sessionAccess.OnRecvPacket(session, recvPacket))
         {
             tps.fetch_add(1, std::memory_order_relaxed);
         }
@@ -106,7 +105,7 @@ void RUDPPacketProcessor::ProcessByPacketType(RUDPSession& session, const sockad
     case PACKET_TYPE::SEND_REPLY_TYPE:
     case PACKET_TYPE::HEARTBEAT_REPLY_TYPE:
     {
-        if (not sessionDelegate.CanProcessPacket(session, clientAddr))
+        if (not sessionAccess.CanProcessPacket(session, clientAddr))
         {
             break;
         }
@@ -114,7 +113,7 @@ void RUDPPacketProcessor::ProcessByPacketType(RUDPSession& session, const sockad
         direction = PACKET_DIRECTION::CLIENT_TO_SERVER_REPLY;
         DECODE_PACKET()
 
-		sessionDelegate.OnSendReply(session, recvPacket);
+		sessionAccess.OnSendReply(session, recvPacket);
         break;
     }
     default:

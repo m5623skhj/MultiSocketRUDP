@@ -13,7 +13,7 @@
 
 class RUDPSession;
 class MultiSocketRUDPCore;
-class ISessionDelegate;
+class ISessionReservationAccess;
 
 // ----------------------------------------
 // @brief TLS로 보호된 TCP 연결을 통해 클라이언트에 예약 RUDP 세션 정보를 발급합니다.
@@ -25,7 +25,7 @@ class RUDPSessionBroker
 public:
 	explicit RUDPSessionBroker(
 		MultiSocketRUDPCore& inCore,
-		ISessionDelegate& inSessionDelegate,
+		ISessionReservationAccess& inSessionAccess,
 		TLSHelper::ServerCertificateConfig inServerCertificateConfig);
     ~RUDPSessionBroker();
 
@@ -102,7 +102,7 @@ private:
 
 private:
 	MultiSocketRUDPCore& core;
-	ISessionDelegate& sessionDelegate;
+	ISessionReservationAccess& sessionAccess;
 
 	TLSHelper::ServerCertificateConfig serverCertificateConfig{};
 
