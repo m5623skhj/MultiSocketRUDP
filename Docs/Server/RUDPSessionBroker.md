@@ -59,6 +59,21 @@ void HandleClientConnection(SOCKET clientSocket, const std::string& rudpSessionI
 
 ## 세션 예약
 
+### `InitReserveSession`
+
+```cpp
+[[nodiscard]]
+CONNECT_RESULT_CODE InitReserveSession(OUT RUDPSession& session) const;
+```
+
+세션을 예약 상태로 초기화한다.
+
+| 파라미터 | 타입 | 설명 |
+|----------|------|------|
+| `session` | `RUDPSession&` | **[출력]** 초기화할 세션 인스턴스 |
+
+**반환값**: 작업 결과 코드(`CONNECT_RESULT_CODE`). 반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
+
 `ReserveSession(...)`는 아래를 수행한다.
 
 1. `AcquireSession()`
@@ -67,9 +82,6 @@ void HandleClientConnection(SOCKET clientSocket, const std::string& rudpSessionI
 4. `sendBuffer << RUDP_PROTOCOL_VERSION << connectResultCode`
 5. 성공 시 `serverIp`, `port`, `sessionId`, `sessionKey`, `sessionSalt` 기록
 6. 실패 시 예약 상태는 `AbortReservedSession()`, 그 밖의 상태는 `DoDisconnect(DISCONNECT_REASON::BY_ERROR)`로 정리
-
----
-
 ## 세션 정보 페이로드
 
 현재 브로커 응답의 결과 코드는 `1B`다.
@@ -122,6 +134,30 @@ void HandleClientConnection(SOCKET clientSocket, const std::string& rudpSessionI
 - 세션 정보 응답은 동일한 버전 4바이트 뒤에 1바이트 결과 코드를 둔다.
 
 ---
+
+
+---
+
+### `InitReserveSession`
+
+```cpp
+[[nodiscard]]
+static CONNECT_RESULT_CODE InitReserveSession(const MultiSocketRUDPCore& core, RUDPSession& session)
+```
+
+`MultiSocketRUDPCore`를 사용하여 세션의 예약을 초기화한다. 내부적으로는 `core` 객체의 초기화 로직을 호출하여 세션 상태를 준비한다.
+
+| 파라미터 | 타입 | 설명 |
+|----------|------|------|
+| `core` | `const MultiSocketRUDPCore&` | 세션 초기화에 사용할 RUDP 코어 인스턴스 |
+| `session` | `RUDPSession&` | 초기화할 대상 세션 |
+
+**반환값**: `CONNECT_RESULT_CODE` 열거형을 통해 초기화 성공 또는 실패 원인을 반환한다.
+
+> **주의:** `[[nodiscard]]`가 지정되어 있으므로 반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
+
+#### 내부 메서드 주의사항
+본 함수는 `private` 접근 제한자 하에 있으므로, 클래스 내부의 핵심 로직에서만 호출된다. 외부에서 직접 호출할 수 없으며, `MultiSocketRUDPCore`를 통한 세션 생명주기 관리 프로세스 안에서 동작한다.
 
 ## 관련 문서
 

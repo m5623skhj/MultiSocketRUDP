@@ -270,10 +270,22 @@ void StopServer();
 #### `unsigned int GetAllDisconnectedByRetransmissionCount() const`
 - 재전송 한도 초과로 종료된 누적 세션 수를 반환한다.
 
-#### `static WORD GetPayloadLength(const NetBuffer& buffer)`
-- `NetBuffer` 헤더에서 payload 길이를 추출한다.
-- 패킷 형식 검증이나 디버깅 시 유용한 정적 유틸이다.
+### `GetPayloadLength`
 
+```cpp
+[[nodiscard]]
+static WORD GetPayloadLength(OUT const NetBuffer& buffer);
+```
+
+`NetBuffer`에서 페이로드 길이를 추출한다. 패킷 형식 검증이나 디버깅 시 유용한 정적 유틸이다.
+
+| 파라미터 | 타입 | 설명 |
+|----------|------|------|
+| `buffer` | `const NetBuffer&` | **[출력]** 페이로드 길이를 포함하는 `NetBuffer` 객체 |
+
+**반환값**: 페이로드 길이 (`WORD` 형식).
+
+> 반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
 #### `int32_t GetTPS() const`
 - 현재 TPS 카운터 값을 반환한다.
 
@@ -294,17 +306,43 @@ unsigned int GetUnreliableQueueCapacity() const;
 
 ### 비공개 함수
 
-#### `virtual bool SendPacket(SendPacketInfo* sendPacketInfo) const`
-- 세션에서 `SessionCoreAccess`를 통해 호출한다. 송신 큐에 별도 참조를 등록하고 IO 핸들러에 송신을 요청한다. 반환값은 상대방의 수신 확인을 의미하지 않는다.
+#### `SendPacket`
 
-#### `void MarkSendPacketInfoErased(SendPacketInfo* eraseTarget, ThreadIdType threadId)`
+```cpp
+[[nodiscard]]
+virtual bool SendPacket(SendPacketInfo* sendPacketInfo) const;
+```
+
+세션에서 `SessionCoreAccess`를 통해 호출한다. 송신 큐에 별도 참조를 등록하고 IO 핸들러에 송신을 요청한다. 반환값은 상대방의 수신 확인을 의미하지 않는다.
+
+반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
+#### `MarkSendPacketInfoErased`
+
+```cpp
+void MarkSendPacketInfoErased(OUT SendPacketInfo* eraseTarget, ThreadIdType threadId);
+```
+
+지정 스레드의 재전송 스케줄러 잠금 아래 패킷을 재전송 대상에서 제외한다.
+
+| 파라미터 | 타입 | 설명 |
+|----------|------|------|
+| `eraseTarget` | `SendPacketInfo*` | **[출력]** 재전송에서 제외할 패킷 정보 |
+| `threadId` | `ThreadIdType` | 재전송 스케줄러가 속한 스레드 ID |
+
 - ACK 수신 후 특정 `SendPacketInfo`를 erased 상태로 표시한다.
-- 대상 thread의 `RetransmissionScheduler`가 존재하면 scheduler lock 안에서 `isErasedPacketInfo`를 설정한다.
+- 대상 `threadId`의 `RetransmissionScheduler`가 존재하면 scheduler lock 안에서 `isErasedPacketInfo`를 설정한다.
 - heap에 이미 들어간 entry는 즉시 제거하지 않고, 재전송 스레드가 pop할 때 stale entry로 폐기한다.
+#### `GetRIOFunctionTable`
 
-#### `RIO_EXTENSION_FUNCTION_TABLE GetRIOFunctionTable() const`
-- 세션이 RIO 자원을 정리할 때 `SessionCoreAccess`를 통해 조회한다.
+```cpp
+[[nodiscard]]
+RIO_EXTENSION_FUNCTION_TABLE GetRIOFunctionTable() const;
+```
 
+세션이 RIO 자원을 정리할 때 `SessionCoreAccess`를 통해 조회한다.
+
+**반환값**
+RIO 확장 함수 테이블을 반환한다. 반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
 #### `PushToDisconnectTargetSession`
 
 ```cpp
@@ -666,6 +704,84 @@ callback은 worker thread에서 호출된다. callback 안에서 `StopServer()`�
 풀 슬롯 N은 `UDP_PORT_START + N`에 독점 바인딩하며 실패해도 다른 포트로 대체하지 않는다. 실패 로그에는 포트와 WSA 오류를 남긴다. 브로커는 실제 바인딩된 UDP 포트와 `CORE_IP`를 응답한다. `CORE_IP`는 클라이언트가 접근할 IPv4 광고 주소이며 소켓은 `INADDR_ANY`에 바인딩한다.
 
 NAT는 외부·내부 UDP 번호를 같게 전달하고, 여러 서버 프로세스는 겹치지 않는 범위를 사용한다. TCP 브로커 포트도 별도로 열어야 한다. 범위는 실행 중 변경하지 않으며 기존 소켓 닫기·I/O 완료 대기·RIO 정리·풀 반환 순서에 따라 포트를 재사용한다. 프로토콜 버전과 패킷 형식은 바뀌지 않는다.
+
+
+---
+
+### `SendPacket`
+
+```cpp
+[[nodiscard]]
+static bool SendPacket(const MultiSocketRUDPCore& core, SendPacketInfo* info)
+```
+
+전달된 `MultiSocketRUDPCore` 인스턴스를 통해 패킷 전송 작업을 수행한다. 내부적으로 코어의 전송 로직을 호출하여 처리한다.
+
+| 파라미터 | 타입 | 설명 |
+|----------|------|------|
+| `core` | `const MultiSocketRUDPCore&` | 패킷 전송을 수행할 RUDP 코어 인스턴스 |
+| `info` | `SendPacketInfo*` | 전송할 패킷의 상세 정보 |
+
+**반환값**
+
+| 반환값 | 조건 |
+|--------|------|
+| `true` | 패킷 전송 작업이 성공적으로 처리됨 |
+| `false` | 전송 실패 또는 코어 내부의 오류 발생 |
+
+> 반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
+
+#### 주의사항
+- `info` 파라미터는 `nullptr`이 아니어야 한다. `nullptr` 전달 시 미정의 동작(UB)이 발생할 수 있다.
+- 본 함수는 `private` 접근 제한자가 적용되어 있으므로 클래스 내부에서만 호출 가능하다.
+
+
+---
+
+### `MarkSendPacketInfoErased`
+
+```cpp
+static void MarkSendPacketInfoErased(MultiSocketRUDPCore& core, SendPacketInfo* info, ThreadIdType threadId);
+```
+
+전달된 `SendPacketInfo`가 삭제되었음을 `MultiSocketRUDPCore`에 기록한다.
+
+| 파라미터 | 타입 | 설명 |
+|----------|------|------|
+| `core` | `MultiSocketRUDPCore&` | 상태를 갱신할 RUDP 코어 인스턴스 |
+| `info` | `SendPacketInfo*` | 삭제 처리할 패킷 정보 객체 |
+| `threadId` | `ThreadIdType` | 호출 스레드 ID |
+
+**반환값**: 없음.
+
+**사전 조건**
+- `info`는 `nullptr`이 아니어야 한다.
+
+**주의사항**
+- 해당 함수는 `private` 접근 제한자를 가지므로 클래스 내부에서만 호출 가능하다.
+
+
+---
+
+### `GetRIOFunctionTable`
+
+```cpp
+[[nodiscard]]
+static RIO_EXTENSION_FUNCTION_TABLE GetRIOFunctionTable(const MultiSocketRUDPCore& core);
+```
+
+`MultiSocketRUDPCore` 인스턴스가 보유한 RIO(Registered I/O) 확장 함수 테이블을 반환한다.
+
+| 파라미터 | 타입 | 설명 |
+|----------|------|------|
+| `core` | `const MultiSocketRUDPCore&` | RIO 함수 테이블을 조회할 코어 인스턴스 |
+
+**반환값**: `RIO_EXTENSION_FUNCTION_TABLE` 구조체.
+
+> 반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
+
+#### 주의사항
+- 본 함수는 `private` 접근 제한자로 선언되어 있어 외부에서 직접 호출할 수 없다. 클래스 내부 구현에서 RIO 관련 API를 호출하기 위한 용도로 사용된다.
 
 ## 관련 문서
 - [[RUDPSession]] — 세션 상속 및 API 사용법
