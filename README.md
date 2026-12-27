@@ -26,6 +26,7 @@ Mixed v1 keeps its separate 10:1 load with a 10 ms delay per batch. Missing resp
 
 | Date (UTC) | Commit | Commit log | Loss 0% P95 | Loss 0% P99 | TX/RX loss 10% P95 | TX/RX loss 10% P99 |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 2026-12-27 | `d67828c` | * RUDP 세션 접근 권한을 역할별로 분리하고 Delegate를 Access로 전환 | 0.183 ms | 0.210 ms | 32.652 ms | 79.390 ms |
 | 2026-12-26 | `7b2cc2d` | * RUDP Core 함수 위임 싱글톤 제거 및 역할별 접근 권한 분리 | 0.088 ms | 0.126 ms | 32.389 ms | 63.895 ms |
 | 2026-12-26 | `21e5384` | * RUDP 서버의 미사용 ICore 인터페이스 제거 | 0.231 ms | 0.255 ms | 32.477 ms | 64.664 ms |
 | 2026-12-24 | `4d15a51` | * 동일한 Runner에서 PR 기준 커밋과 변경 커밋의 RTT 비교 | 0.145 ms | 0.162 ms | 32.408 ms | 66.992 ms |
@@ -35,6 +36,5 @@ Mixed v1 keeps its separate 10:1 load with a 10 ms delay per batch. Missing resp
 | 2026-11-16 | `8b65e4b` | * 서버와 클라이언트 TLS 변경 이력 통합 | 0.137 ms | 0.156 ms | 32.461 ms | 65.435 ms |
 | 2026-11-15 | `3b21e76` | * 통합 클라이언트의 Windows 소켓 헤더 포함 순서 수정 | 0.213 ms | 0.242 ms | 32.449 ms | 64.507 ms |
 | 2026-11-15 | `ac94f2c` | * 원격 라이브러리 변경과 진단 로그 개선 통합 | 0.236 ms | 0.308 ms | 32.494 ms | 64.719 ms |
-| 2026-11-11 | `69aa11b` | * README의 비신뢰성 RTT 테스트 그래프 단위 수정 | 0.220 ms | 0.254 ms | 32.445 ms | 64.516 ms |
 
-Last updated by `7b2cc2d55d3a594e79ed202a5cc60ba2227fdb23` at 2026-12-26T18:11:49.6132413+00:00.
+Last updated by `d67828c53dc59e38674dc3d44663e76a2079a03b` at 2026-12-27T06:52:36.7291006+00:00.
