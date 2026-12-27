@@ -3,7 +3,7 @@
 #include "RIOManager.h"
 #include "RUDPSession.h"
 #include "Logger.h"
-#include "RUDPSessionFunctionDelegate.h"
+#include "ISessionSendRecvAccess.h"
 #include "LogExtension.h"
 #include "IOContext.h"
 #include "CoreAccess.h"
@@ -13,7 +13,7 @@
 
 RUDPIOHandler::RUDPIOHandler(MultiSocketRUDPCore& inCore
 	, IRIOManager& inRioManager
-	, ISessionDelegate& inSessionDelegate
+	, ISessionSendRecvAccess& inSessionAccess
 	, CTLSMemoryPool<IOContext>& contextPool
 	, std::vector<std::unique_ptr<RetransmissionScheduler>>& retransmissionSchedulers
 	, const BYTE inMaxHoldingPacketQueueSize
@@ -22,7 +22,7 @@ RUDPIOHandler::RUDPIOHandler(MultiSocketRUDPCore& inCore
 	, const int inSimulatedPacketLossSeed)
 	: core(inCore)
 	, rioManager(inRioManager)
-	, sessionDelegate(inSessionDelegate)
+	, sessionAccess(inSessionAccess)
 	, contextPool(contextPool)
 	, retransmissionSchedulers(retransmissionSchedulers)
 	, retransmissionMs(inRetransmissionMs)
@@ -47,12 +47,12 @@ bool RUDPIOHandler::IOCompleted(IOContext* context, const ULONG transferred, con
 	}
 
 	RUDPSession* session = context->session;
-	session->BeginIOCompletion();
+	ISessionSendRecvAccess::BeginIOCompletion(*session);
 
 	// 모든 generation 및 status 분기는 동일한 session drain barrier를 해제해야 합니다.
 	auto completionGuard = Util::MakeScopeExit([session]()
 		{
-			session->CompleteIOCompletion();
+			ISessionSendRecvAccess::CompleteIOCompletion(*session);
 		});
 	const bool isCurrentGeneration =
 		context->ownerSessionId == session->GetSessionId() &&
@@ -100,7 +100,7 @@ bool RUDPIOHandler::HandleFailedCompletion(IOContext* context, RUDPSession& sess
 	}
 	else if (context->ioType == RIO_OPERATION_TYPE::OP_SEND)
 	{
-		sessionDelegate.GetSendIOMode(session).store(IO_MODE::IO_NONE_SENDING, std::memory_order_release);
+		sessionAccess.GetSendIOMode(session).store(IO_MODE::IO_NONE_SENDING, std::memory_order_release);
 		contextPool.Free(context);
 	}
 	else
@@ -165,22 +165,22 @@ bool RUDPIOHandler::DispatchSuccessfulCompletion(
 
 bool RUDPIOHandler::DoRecv(RUDPSession& session) const
 {
-	std::shared_lock lock(sessionDelegate.GetSocketMutex(session));
+	std::shared_lock lock(sessionAccess.GetSocketMutex(session));
 	if (session.IsReleasing())
 	{
 		return true;
 	}
-	if (sessionDelegate.GetSocket(session) == INVALID_SOCKET)
+	if (sessionAccess.GetSocket(session) == INVALID_SOCKET)
 	{
 		return false;
 	}
 
-	auto& recvBuffer = sessionDelegate.GetRecvBuffer(session);
+	auto& recvBuffer = sessionAccess.GetRecvBuffer(session);
 	while (IOContext* context = recvBuffer.AcquireFreeRecvContext())
 	{
 		context->ownerSessionGeneration = session.GetSessionGeneration();
 		recvBuffer.BeginRecvIo();
-		if (not rioManager.RIOReceiveEx(sessionDelegate.GetRecvRIORQ(session)
+		if (not rioManager.RIOReceiveEx(sessionAccess.GetRecvRIORQ(session)
 			, context
 			, 1
 			, &context->localAddrRIOBuffer
@@ -208,13 +208,13 @@ bool RUDPIOHandler::DoSend(RUDPSession& session, const ThreadIdType threadId) co
 
 	const auto releaseIOSending = [&]()
 	{
-		sessionDelegate.GetSendIOMode(session).store(IO_MODE::IO_NONE_SENDING);
+		sessionAccess.GetSendIOMode(session).store(IO_MODE::IO_NONE_SENDING);
 	};
 
 	while (true)
 	{
 		IO_MODE expected = IO_MODE::IO_NONE_SENDING;
-		if (not sessionDelegate.GetSendIOMode(session).compare_exchange_strong(expected, IO_MODE::IO_SENDING))
+		if (not sessionAccess.GetSendIOMode(session).compare_exchange_strong(expected, IO_MODE::IO_SENDING))
 		{
 			break;
 		}
@@ -225,10 +225,10 @@ bool RUDPIOHandler::DoSend(RUDPSession& session, const ThreadIdType threadId) co
 			return true;
 		}
 		
-		if (sessionDelegate.IsNothingToSend(session))
+		if (sessionAccess.IsNothingToSend(session))
 		{
 			releaseIOSending();
-			if (not sessionDelegate.IsNothingToSend(session))
+			if (not sessionAccess.IsNothingToSend(session))
 			{
 				continue;
 			}
@@ -241,7 +241,7 @@ bool RUDPIOHandler::DoSend(RUDPSession& session, const ThreadIdType threadId) co
 		{
 			releaseIOSending();
 			// A producer may have replaced the reserved packet while the empty stream was built.
-			if (succeeded && not sessionDelegate.IsNothingToSend(session))
+			if (succeeded && not sessionAccess.IsNothingToSend(session))
 			{
 				continue;
 			}
@@ -329,7 +329,7 @@ bool RUDPIOHandler::SendIOCompleted(IOContext* context, const BYTE threadId) con
 		return false;
 	}
 
-	sessionDelegate.GetSendIOMode(*context->session).store(IO_MODE::IO_NONE_SENDING);
+	sessionAccess.GetSendIOMode(*context->session).store(IO_MODE::IO_NONE_SENDING);
 	if (context->session->IsReleasing())
 	{
 		contextPool.Free(context);
@@ -345,22 +345,22 @@ bool RUDPIOHandler::TryRIOSend(RUDPSession& session, IOContext* context) const
 {
 	const auto releaseIOSending = [&]()
 	{
-		sessionDelegate.GetSendIOMode(session).store(IO_MODE::IO_NONE_SENDING);
+		sessionAccess.GetSendIOMode(session).store(IO_MODE::IO_NONE_SENDING);
 	};
 
 	context->session = &session;
 	context->ownerSessionGeneration = session.GetSessionGeneration();
 
 	{
-		std::shared_lock lock(sessionDelegate.GetSocketMutex(session));
-		if (sessionDelegate.GetSocket(session) == INVALID_SOCKET)
+		std::shared_lock lock(sessionAccess.GetSocketMutex(session));
+		if (sessionAccess.GetSocket(session) == INVALID_SOCKET)
 		{
 			releaseIOSending();
 			contextPool.Free(context);
 			return false;
 		}
 
-		if (not rioManager.RIOSendEx(sessionDelegate.GetSendRIORQ(session)
+		if (not rioManager.RIOSendEx(sessionAccess.GetSendRIORQ(session)
 			, context
 			, 1
 			, nullptr
@@ -390,7 +390,7 @@ std::pair<bool, IOContext*> RUDPIOHandler::MakeSendContext(RUDPSession& session,
 	}
 
 	context->InitContext(session.GetSessionId(), RIO_OPERATION_TYPE::OP_SEND);
-	context->BufferId = sessionDelegate.GetSendBufferId(session);
+	context->BufferId = sessionAccess.GetSendBufferId(session);
 	context->Offset = 0;
 	const auto [succeeded, length] = MakeSendStream(session, threadId);
 	if (not succeeded)
@@ -416,7 +416,8 @@ std::pair<bool, IOContext*> RUDPIOHandler::MakeSendContext(RUDPSession& session,
 		}
 	}
 
-	if (memcpy_s(context->clientAddrBuffer, sizeof(context->clientAddrBuffer), &session.GetSocketAddressInetRef(), sizeof(SOCKADDR_INET)) != NOERROR)
+	const auto clientAddr = session.GetSocketAddressInet();
+	if (memcpy_s(context->clientAddrBuffer, sizeof(context->clientAddrBuffer), &clientAddr, sizeof(clientAddr)) != NOERROR)
 	{
 		LOG_ERROR("MakeSendContext memcpy_s failed");
 		contextPool.Free(context);
@@ -431,11 +432,11 @@ std::pair<bool, IOContext*> RUDPIOHandler::MakeSendContext(RUDPSession& session,
 
 std::pair<bool, unsigned int> RUDPIOHandler::MakeSendStream(RUDPSession& session, const ThreadIdType threadId) const
 {
-	auto& packetSequenceSet = sessionDelegate.GetCachedSequenceSet(session);
+	auto& packetSequenceSet = sessionAccess.GetCachedSequenceSet(session);
 	packetSequenceSet.clear();
 	
 	unsigned int totalSendSize = 0;
-	const size_t bufferCount = sessionDelegate.GetSendPacketInfoQueueSize(session);
+	const size_t bufferCount = sessionAccess.GetSendPacketInfoQueueSize(session);
 	if (ReservedSendPacketInfoToStream(session, packetSequenceSet, totalSendSize, threadId) == SEND_PACKET_INFO_TO_STREAM_RETURN::OCCURED_ERROR)
 	{
 		return { false, 0 };
@@ -463,7 +464,7 @@ std::pair<bool, unsigned int> RUDPIOHandler::MakeSendStream(RUDPSession& session
 
 SEND_PACKET_INFO_TO_STREAM_RETURN RUDPIOHandler::ReservedSendPacketInfoToStream(RUDPSession& session, std::set<MultiSocketRUDP::PacketSequenceSetKey>& packetSequenceSet, unsigned int& totalSendSize, ThreadIdType threadId) const
 {
-	SendPacketInfo* sendPacketInfo = sessionDelegate.TakeReservedSendPacketInfo(session);
+	SendPacketInfo* sendPacketInfo = sessionAccess.TakeReservedSendPacketInfo(session);
 	if (sendPacketInfo == nullptr)
 	{
 		return SEND_PACKET_INFO_TO_STREAM_RETURN::SUCCESS;
@@ -484,7 +485,7 @@ SEND_PACKET_INFO_TO_STREAM_RETURN RUDPIOHandler::ReservedSendPacketInfoToStream(
 		return SEND_PACKET_INFO_TO_STREAM_RETURN::IS_ERASED_PACKET;
 	}
 
-	char* bufferPositionPointer = sessionDelegate.GetRIOSendBuffer(session);
+	char* bufferPositionPointer = sessionAccess.GetRIOSendBuffer(session);
 	memcpy_s(bufferPositionPointer, MAX_SEND_BUFFER_SIZE, sendPacketInfo->buffer->GetBufferPtr(), useSize);
 	packetSequenceSet.insert(MultiSocketRUDP::PacketSequenceSetKey{ sendPacketInfo->isReplyType, sendPacketInfo->sendPacketSequence, sendPacketInfo->isUnreliable });
 
@@ -497,7 +498,7 @@ SEND_PACKET_INFO_TO_STREAM_RETURN RUDPIOHandler::ReservedSendPacketInfoToStream(
 
 SEND_PACKET_INFO_TO_STREAM_RETURN RUDPIOHandler::StoredSendPacketInfoToStream(RUDPSession& session, std::set<MultiSocketRUDP::PacketSequenceSetKey>& packetSequenceSet, unsigned int& totalSendSize, ThreadIdType threadId) const
 {
-	SendPacketInfo* sendPacketInfo = sessionDelegate.TryGetFrontAndPop(session);
+	SendPacketInfo* sendPacketInfo = sessionAccess.TryGetFrontAndPop(session);
 	if (sendPacketInfo == nullptr)
 	{
 		return SEND_PACKET_INFO_TO_STREAM_RETURN::SUCCESS;
@@ -523,7 +524,7 @@ SEND_PACKET_INFO_TO_STREAM_RETURN RUDPIOHandler::StoredSendPacketInfoToStream(RU
 	// Bound the complete UDP datagram too, not just each encrypted frame.
 	if (beforeSendSize + useSize > MAX_WIRE_PACKET_SIZE)
 	{
-		sessionDelegate.SetReservedSendPacketInfo(session, sendPacketInfo);
+		sessionAccess.SetReservedSendPacketInfo(session, sendPacketInfo);
 		return SEND_PACKET_INFO_TO_STREAM_RETURN::STREAM_IS_FULL;
 	}
 
@@ -535,7 +536,7 @@ SEND_PACKET_INFO_TO_STREAM_RETURN RUDPIOHandler::StoredSendPacketInfoToStream(RU
 	totalSendSize += useSize;
 
 	packetSequenceSet.insert(key);
-	memcpy_s(&sessionDelegate.GetRIOSendBuffer(session)[beforeSendSize]
+	memcpy_s(&sessionAccess.GetRIOSendBuffer(session)[beforeSendSize]
 		, MAX_SEND_BUFFER_SIZE - beforeSendSize
 		, sendPacketInfo->buffer->GetBufferPtr()
 		, useSize);

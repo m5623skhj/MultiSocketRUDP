@@ -63,7 +63,7 @@
 │              ├─ SEND_TYPE     → OnRecvPacket() → 순서 보장 → 핸들러            │
 │              ├─ UNRELIABLE_SEND_TYPE → OnUnreliablePacket() → 최신 번호 검사  │
 │              ├─ SEND_REPLY_TYPE → OnSendReply() → CWND 증가                   │
-│              ├─ DISCONNECT_TYPE → DoDisconnect(DISCONNECT_REASON::NORMAL)    │
+│              ├─ DISCONNECT_TYPE → Disconnect() → DoDisconnect(NORMAL)         │
 │              └─ HEARTBEAT_REPLY_TYPE → OnSendReply()                         │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -210,7 +210,7 @@ static WORD GetPayloadLength(const NetBuffer& buffer) {
 
 ## 6. 단계 5: PacketType 분기
 
-`OnRecvPacket`에서 `std::span<const unsigned char>`로 받은 클라이언트 주소를 `sockaddr_in`으로 변환한 뒤 `ProcessByPacketType`을 호출한다. `packetType`은 파라미터로 전달되지 않고 함수 내부에서 버퍼로부터 직접 추출한다.
+`OnRecvPacket`에서 `std::span<const unsigned char>`로 받은 클라이언트 주소를 `sockaddr_in`으로 변환한 뒤 `ProcessByPacketType`을 호출한다. `packetType`은 파라미터로 전달되지 않고 함수 내부에서 버퍼로부터 직접 추출한다. 패킷 처리기는 `ISessionPacketProcessingAccess`를 통해 세션 키 핸들과 솔트를 조회한다. 둘 중 하나라도 없으면 패킷 종류에 관계없이 처리를 중단한다.
 
 ```cpp
 void RUDPPacketProcessor::ProcessByPacketType(
@@ -221,21 +221,21 @@ void RUDPPacketProcessor::ProcessByPacketType(
     PACKET_TYPE packetType;
     recvPacket >> packetType;
 
+    bool isCorePacket = true;
+    auto direction = PACKET_DIRECTION::CLIENT_TO_SERVER;
+
+    const auto sessionKeyHandle = sessionAccess.GetSessionKeyHandle(session);
+    const auto sessionSalt = sessionAccess.GetSessionSalt(session);
+    if (sessionKeyHandle == nullptr || sessionSalt == nullptr)
+    {
+        LOG_ERROR("Session key or salt is nullptr in RUDPPacketProcessor::ProcessByPacketType()");
+        return;
+    }
+
     switch (packetType) {
-    case PACKET_TYPE::CONNECT_TYPE:
-        // ...
-    case PACKET_TYPE::SEND_TYPE:
-        // ...
-    case PACKET_TYPE::UNRELIABLE_SEND_TYPE:
-        // ...
-    case PACKET_TYPE::SEND_REPLY_TYPE:
-        // ...
-    case PACKET_TYPE::DISCONNECT_TYPE:
-        // ...
-    case PACKET_TYPE::HEARTBEAT_REPLY_TYPE:
-        // ...
+    // 아래의 각 case 블록이 이 위치에 들어간다.
     default:
-        LOG_ERROR(std::format("Unknown packet type: {}", packetType));
+        LOG_ERROR(std::format("Invalid packet type received: {}", static_cast<int>(packetType)));
     }
 }
 ```
@@ -245,47 +245,30 @@ void RUDPPacketProcessor::ProcessByPacketType(
 ```cpp
 case PACKET_TYPE::CONNECT_TYPE:
 {
-    // 조건: 세션 키/솔트가 null이 아닌지 확인 (SessionBroker가 설정했는지)
-    if (session.GetSessionKeyHandle() == nullptr) {
-        LOG_ERROR("CONNECT_TYPE but session not initialized");
-        break;
-    }
-
-    // 복호화 (isCorePacket=true, direction=CLIENT_TO_SERVER)
     DECODE_PACKET()
 
-    // 최초 RESERVED → CONNECTED 전이만 true다.
-    // 같은 클라이언트의 중복 CONNECT는 내부에서 ACK만 재전송하고 false다.
-    if (!session.TryConnect(recvPacket, clientAddr)) {
-        LOG_ERROR("TryConnect failed");
-        break;
+    // 처음 연결됐을 때만 연결 수를 늘린다.
+    if (sessionAccess.TryConnect(session, recvPacket, clientAddr)) {
+        sessionManager.IncrementConnectedCount();
     }
-
-    // 연결 카운터 증가
-    sessionManager.IncrementConnectedCount();
-
-    LOG_DEBUG(std::format("Connected. SessionId={}", session.GetSessionId()));
+    break;
 }
-break;
 ```
+
+같은 클라이언트의 중복 CONNECT에는 세션이 ACK만 재전송하고 `TryConnect`가 `false`를 반환한다.
 
 ### SEND_TYPE 처리
 
 ```cpp
 case PACKET_TYPE::SEND_TYPE:
 {
-    // ① 요청한 클라이언트가 이 세션의 클라이언트인지 확인
-    //    (IP + Port 일치 검사, 스푸핑 방지)
-    if (!session.CanProcessPacket(clientAddr)) break;
+    // IP와 포트가 일치하고 해제 중이 아닌 세션만 처리한다.
+    if (!sessionAccess.CanProcessPacket(session, clientAddr)) break;
 
-    // ② 해제 중인 세션은 처리 안 함
-    if (session.IsReleasing()) break;
-
-    // ③ 복호화 (isCorePacket=false, direction=CLIENT_TO_SERVER)
+    isCorePacket = false;
     DECODE_PACKET()
 
-    // ④ 수신 파이프라인 (순서 보장 + 핸들러)
-    if (session.OnRecvPacket(recvPacket)) {
+    if (sessionAccess.OnRecvPacket(session, recvPacket)) {
         // 성공적으로 콘텐츠 수신 파이프라인을 통과한 SEND_TYPE만 집계
         tps.fetch_add(1, std::memory_order_relaxed);
     } else {
@@ -302,13 +285,13 @@ break;
 ```cpp
 case PACKET_TYPE::UNRELIABLE_SEND_TYPE:
 {
-    if (!session.CanProcessPacket(clientAddr)) break;
+    if (!sessionAccess.CanProcessPacket(session, clientAddr)) break;
 
-    constexpr bool isCorePacket = false;
-    auto direction = PACKET_DIRECTION::CLIENT_TO_SERVER_UNREL;
+    isCorePacket = false;
+    direction = PACKET_DIRECTION::CLIENT_TO_SERVER_UNREL;
     DECODE_PACKET()
 
-    if (!session.OnUnreliablePacket(recvPacket)) {
+    if (!sessionAccess.OnUnreliablePacket(session, recvPacket)) {
         session.DoDisconnect(DISCONNECT_REASON::BY_ERROR);
     } else {
         tps.fetch_add(1, std::memory_order_relaxed);
@@ -319,17 +302,19 @@ break;
 
 `OnUnreliablePacket()`은 연결 상태를 확인하고 별도 64비트 시퀀스를 읽는다. 최초 인증 패킷은 임의 번호를 허용하며 이후에는 마지막 번호보다 큰 패킷만 핸들러에 전달한다. 오래되거나 중복된 패킷은 정상 drop으로 처리한다. 이 경로에는 ACK, 수신 재정렬, 흐름 제어 window, 재전송이 없다.
 
-### SEND_REPLY_TYPE 처리 (ACK 수신)
+### SEND_REPLY_TYPE과 HEARTBEAT_REPLY_TYPE 처리 (ACK 수신)
 
 ```cpp
 case PACKET_TYPE::SEND_REPLY_TYPE:
+case PACKET_TYPE::HEARTBEAT_REPLY_TYPE:
 {
-    if (!session.CanProcessPacket(clientAddr)) break;
+    if (!sessionAccess.CanProcessPacket(session, clientAddr)) break;
 
-    // 복호화 (direction=CLIENT_TO_SERVER_REPLY)
+    direction = PACKET_DIRECTION::CLIENT_TO_SERVER_REPLY;
     DECODE_PACKET()
 
-    session.OnSendReply(recvPacket);
+    sessionAccess.OnSendReply(session, recvPacket);
+    // ACK가 대기 중인 패킷과 일치할 때의 정상 처리 흐름
     // → FindAndEraseSendPacketInfo()
     // → flowManager.OnAckReceived()
     // → SessionCoreAccess::MarkSendPacketInfoErased(core, sendPacketInfo, threadId)
@@ -345,11 +330,10 @@ break;
 ```cpp
 case PACKET_TYPE::DISCONNECT_TYPE:
 {
-    if (!session.CanProcessPacket(clientAddr)) break;
+    if (!sessionAccess.CanProcessPacket(session, clientAddr)) break;
     DECODE_PACKET()
 
-    session.DoDisconnect(DISCONNECT_REASON::NORMAL);
-    LOG_DEBUG(std::format("Client disconnected. SessionId={}", session.GetSessionId()));
+    sessionAccess.Disconnect(session, recvPacket);
 }
 break;
 ```
@@ -370,7 +354,7 @@ break;
     } \
     else \
     { \
-        sessionDelegate.RefreshLastRecvPacketTime(session, GetTickCount64()); \
+        sessionAccess.RefreshLastRecvPacketTime(session, GetTickCount64()); \
     }
 ```
 
@@ -607,7 +591,7 @@ void RUDPSession::SendReplyToClient(const PacketSequence recvPacketSequence)
 | BufferToPacket 실패 | LOG_ERROR | ✅ |
 | HoldingQueue 가득 참 | LOG_ERROR | ✅ |
 | 신뢰성 없는 패킷의 오래된/중복 시퀀스 | 정상 폐기 | ❌ |
-| TryConnect 실패 (SessionId 불일치 등) | LOG_ERROR | ❌ (단순 drop) |
+| CONNECT의 SessionId 또는 시퀀스 불일치 | 연결 수를 변경하지 않고 폐기 | ❌ |
 | BytesTransferred=0 | 빈 데이터그램으로 처리 후 다음 수신 등록 | ❌ |
 | RIO Status=`WSAECONNRESET` | `NORMAL` 사유로 세션 종료 | ✅ |
 | 그 외 RIO Status≠0 | `BY_ERROR` 사유로 세션 종료 | ✅ |

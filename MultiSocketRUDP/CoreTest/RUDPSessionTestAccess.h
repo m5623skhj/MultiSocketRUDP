@@ -35,6 +35,11 @@ public:
 		return session.OnRecvPacket(recvPacket);
 	}
 
+	static bool OnUnreliablePacket(RUDPSession& session, NetBuffer& recvPacket)
+	{
+		return session.OnUnreliablePacket(recvPacket);
+	}
+
 	static bool IsOlderRecvSequence(
 		const PacketSequence sequence,
 		const PacketSequence expectedSequence)

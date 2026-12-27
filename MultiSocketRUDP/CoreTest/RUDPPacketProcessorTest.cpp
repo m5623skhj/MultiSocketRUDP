@@ -8,7 +8,7 @@
 #include "RUDPPacketProcessor.h"
 #include "RUDPSessionManager.h"
 #include "MultiSocketRUDPCore.h"
-#include "MockSessionDelegate.h"
+#include "MockSessionAccess.h"
 #include "NetServerSerializeBuffer.h"
 #include "../Common/Crypto/CryptoHelper.h"
 #ifndef LOG_ERROR
@@ -96,7 +96,7 @@ private:
 //
 // ┌─── fake non-null keyHandle 안전성 근거 ─────────────────────────────┐
 // │                                                                     │
-// │  mockDelegate.dummyKeyHandle = reinterpret_cast<BCRYPT_KEY_HANDLE>(1)│
+// │  mockAccess.dummyKeyHandle = reinterpret_cast<BCRYPT_KEY_HANDLE>(1)│
 // │  으로 설정하면 ProcessByPacketType 의 null 검사를 통과해 switch 에   │
 // │  진입할 수 있다.                                                     │
 // │                                                                     │
@@ -118,7 +118,7 @@ class RUDPPacketProcessorTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        processor = std::make_unique<RUDPPacketProcessor>(sessionManager, mockDelegate);
+        processor = std::make_unique<RUDPPacketProcessor>(sessionManager, mockAccess);
     }
 
     void TearDown() override
@@ -127,12 +127,12 @@ protected:
     }
 
     // ── 의존성 ──────────────────────────────────────────────
-    MockSessionDelegate mockDelegate;
+    MockSessionAccess mockAccess;
 
     // RUDPSessionManager: 생성자만 호출 (Initialize 미호출)
     // CONNECT_TYPE 성공 시 IncrementConnectedCount() 만 사용하며 초기화 불필요
     MultiSocketRUDPCore coreStub{ L"", L"" };
-    RUDPSessionManager  sessionManager{ 0, coreStub, mockDelegate };
+    RUDPSessionManager  sessionManager{ 0, coreStub, mockAccess };
 
     std::unique_ptr<RUDPPacketProcessor> processor;
 
@@ -259,14 +259,14 @@ protected:
 
     void SetupFakeKeyHandle()
     {
-        mockDelegate.dummyKeyHandle = reinterpret_cast<BCRYPT_KEY_HANDLE>(1);
+        mockAccess.dummyKeyHandle = reinterpret_cast<BCRYPT_KEY_HANDLE>(1);
     }
 
     void SetupRealCrypto()
     {
         ASSERT_NE(testKey.Get(), nullptr);
-        mockDelegate.SetSessionKey(session, testKey.GetRawKey());
-        mockDelegate.dummyKeyHandle = testKey.Get();
+        mockAccess.SetSessionKey(session, testKey.GetRawKey());
+        mockAccess.dummyKeyHandle = testKey.Get();
     }
 
     PacketProcessorTestKey testKey;
@@ -278,12 +278,12 @@ protected:
 
 TEST_F(RUDPPacketProcessorTest, Processor_CreateAndDestroy_NoCrash)
 {
-    MockSessionDelegate localDelegate;
+    MockSessionAccess localAccess;
     MultiSocketRUDPCore localCore{ L"", L"" };
-    RUDPSessionManager  localManager{ 0, localCore, localDelegate };
+    RUDPSessionManager  localManager{ 0, localCore, localAccess };
 
     EXPECT_NO_THROW({
-        RUDPPacketProcessor localProcessor(localManager, localDelegate);
+        RUDPPacketProcessor localProcessor(localManager, localAccess);
         EXPECT_EQ(localProcessor.GetTPS(), 0);
         });
 }
@@ -340,18 +340,18 @@ TEST_F(RUDPPacketProcessorTest, OnRecvPacket_SizeMismatch_TpsNotIncremented)
     NetBuffer::Free(buf);
 }
 
-TEST_F(RUDPPacketProcessorTest, OnRecvPacket_SizeMismatch_NoDelegateMethodsCalled)
+TEST_F(RUDPPacketProcessorTest, OnRecvPacket_SizeMismatch_NoSessionAccessCalls)
 {
     NetBuffer* buf = MakeMismatchedSizeBuffer();
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    // ProcessByPacketType 미진입 → 어떤 delegate 메서드도 호출되지 않아야 함
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
-    EXPECT_EQ(mockDelegate.tryConnectCount, 0);
-    EXPECT_EQ(mockDelegate.onSendReplyCount, 0);
-    EXPECT_EQ(mockDelegate.disconnectCount, 0);
+    // ProcessByPacketType 미진입 → 어떤 sessionAccess 메서드도 호출되지 않아야 함
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
+    EXPECT_EQ(mockAccess.tryConnectCount, 0);
+    EXPECT_EQ(mockAccess.onSendReplyCount, 0);
+    EXPECT_EQ(mockAccess.disconnectCount, 0);
     NetBuffer::Free(buf);
 }
 
@@ -383,24 +383,24 @@ TEST_F(RUDPPacketProcessorTest, OnRecvPacket_TooSmallAddrBuffer_TpsNotIncremente
 }
 
 // 이 테스트는 `OnRecvPacket` 함수가 `clientAddrBuffer`의 크기가 `sizeof(sockaddr_in)`보다 작아 조기 반환될 경우,
-// `MockSessionDelegate`의 어떠한 델리게이트 메서드도 호출되지 않음을 검증합니다. 
+// `MockSessionAccess`의 어떠한 세션 접근 함수도 호출되지 않음을 검증합니다.
 // `MakeHeaderOnlyReceiveBuffer()`와 `MakeTooSmallAddrBuffer()`를 사용하여 `NetBuffer`와 주소 버퍼를 설정하며, 
-// `onRecvPacketCount`와 `tryConnectCount`가 모두 0임을 확인하여 `MockSessionDelegate`의 상태 변화가 없음을 입증합니다.
-TEST_F(RUDPPacketProcessorTest, OnRecvPacket_TooSmallAddrBuffer_NoDelegateMethodsCalled)
+// `onRecvPacketCount`와 `tryConnectCount`가 모두 0임을 확인하여 `MockSessionAccess`의 상태 변화가 없음을 입증합니다.
+TEST_F(RUDPPacketProcessorTest, OnRecvPacket_TooSmallAddrBuffer_NoSessionAccessCalls)
 {
     NetBuffer* buf = MakeHeaderOnlyReceiveBuffer();
     const auto smallAddr = MakeTooSmallAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(smallAddr));
 
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
-    EXPECT_EQ(mockDelegate.tryConnectCount, 0);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
+    EXPECT_EQ(mockAccess.tryConnectCount, 0);
     NetBuffer::Free(buf);
 }
 
 // 이 테스트는 `OnRecvPacket` 함수에 빈 `clientAddrBuffer`(`emptyAddr`)가 전달될 경우 조기 반환하는지 확인합니다.
 // `MakeHeaderOnlyReceiveBuffer()`로 `NetBuffer`의 초기 크기 검사는 통과시키고, 이후 빈 주소 버퍼에 대한 검증을 수행합니다.
-// 이로 인해 `RUDPPacketProcessor`의 TPS 카운터는 0으로 유지되며, `mockDelegate.onRecvPacketCount`와 같은 델리게이트 메서드는 호출되지 않아 어떠한 추가적인 패킷 처리나 상태 변화도 발생하지 않습니다.
+// 이로 인해 `RUDPPacketProcessor`의 TPS 카운터는 0으로 유지되며, `mockAccess.onRecvPacketCount`와 같은 세션 접근 함수는 호출되지 않아 어떠한 추가적인 패킷 처리나 상태 변화도 발생하지 않습니다.
 TEST_F(RUDPPacketProcessorTest, OnRecvPacket_EmptyAddrBuffer_EarlyReturn)
 {
     NetBuffer* buf = MakeHeaderOnlyReceiveBuffer();
@@ -409,7 +409,7 @@ TEST_F(RUDPPacketProcessorTest, OnRecvPacket_EmptyAddrBuffer_EarlyReturn)
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(emptyAddr));
 
     EXPECT_EQ(processor->GetTPS(), 0);
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
     NetBuffer::Free(buf);
 }
 
@@ -425,8 +425,8 @@ TEST_F(RUDPPacketProcessorTest, OnRecvPacket_AddrBuffer_OneLessThanRequired_Earl
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(oneLess));
 
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
-    EXPECT_EQ(mockDelegate.tryConnectCount, 0);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
+    EXPECT_EQ(mockAccess.tryConnectCount, 0);
     NetBuffer::Free(buf);
 }
 
@@ -446,7 +446,7 @@ TEST_F(RUDPPacketProcessorTest, OnRecvPacket_AddrBuffer_ExactRequiredSize_Passes
 // ============================================================
 // 6. OnRecvPacket — null sessionKeyHandle early-return
 //    두 guard 를 통과하지만 ProcessByPacketType 첫 줄에서 반환
-//    dummyKeyHandle = nullptr (MockSessionDelegate 기본값)
+//    dummyKeyHandle = nullptr (MockSessionAccess 기본값)
 // ============================================================
 
 TEST_F(RUDPPacketProcessorTest, OnRecvPacket_NullKeyHandle_NoCrash)
@@ -471,17 +471,17 @@ TEST_F(RUDPPacketProcessorTest, OnRecvPacket_NullKeyHandle_TpsNotIncremented)
     NetBuffer::Free(buf);
 }
 
-TEST_F(RUDPPacketProcessorTest, OnRecvPacket_NullKeyHandle_NoDelegateMethodsCalled)
+TEST_F(RUDPPacketProcessorTest, OnRecvPacket_NullKeyHandle_NoSessionAccessCalls)
 {
     NetBuffer* buf = MakeSingleBytePacketBuffer(PACKET_TYPE::INVALID_TYPE);
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
-    EXPECT_EQ(mockDelegate.tryConnectCount, 0);
-    EXPECT_EQ(mockDelegate.onSendReplyCount, 0);
-    EXPECT_EQ(mockDelegate.disconnectCount, 0);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
+    EXPECT_EQ(mockAccess.tryConnectCount, 0);
+    EXPECT_EQ(mockAccess.onSendReplyCount, 0);
+    EXPECT_EQ(mockAccess.disconnectCount, 0);
     NetBuffer::Free(buf);
 }
 
@@ -518,7 +518,7 @@ TEST_F(RUDPPacketProcessorTest, OnRecvPacket_RepeatedSizeMismatch_NoCrash)
         NetBuffer::Free(buf);
     }
 
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
 }
 
 // ============================================================
@@ -537,7 +537,7 @@ TEST_F(RUDPPacketProcessorTest, OnRecvPacket_MismatchThenPassthrough_NoCrossCont
         NetBuffer::Free(buf);
     }
     EXPECT_EQ(processor->GetTPS(), 0);
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
 
     // 두 번째: size 일치 → ProcessByPacketType 진입 → null keyHandle 에서 반환
     {
@@ -547,7 +547,7 @@ TEST_F(RUDPPacketProcessorTest, OnRecvPacket_MismatchThenPassthrough_NoCrossCont
         NetBuffer::Free(buf);
     }
     EXPECT_EQ(processor->GetTPS(), 0);
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
 }
 
 // ============================================================
@@ -564,7 +564,7 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_ConnectType_DecryptFails_Try
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    EXPECT_EQ(mockDelegate.tryConnectCount, 0);
+    EXPECT_EQ(mockAccess.tryConnectCount, 0);
     EXPECT_EQ(processor->GetTPS(), 0);
     NetBuffer::Free(buf);
 }
@@ -591,13 +591,13 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_ConnectType_NoCrash)
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_SendType_CanProcessPacketFalse_OnRecvNotCalled)
 {
     SetupFakeKeyHandle();
-    mockDelegate.canProcessReturn = false;
+    mockAccess.canProcessReturn = false;
     NetBuffer* buf = MakeSingleBytePacketBuffer(PACKET_TYPE::SEND_TYPE);
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
     EXPECT_EQ(processor->GetTPS(), 0);
     NetBuffer::Free(buf);
 }
@@ -605,14 +605,14 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_SendType_CanProcessPacketFal
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_SendType_CanProcessPacketTrue_DecryptFails_OnRecvNotCalled)
 {
     SetupFakeKeyHandle();
-    mockDelegate.canProcessReturn = true;
+    mockAccess.canProcessReturn = true;
     NetBuffer* buf = MakeSingleBytePacketBuffer(PACKET_TYPE::SEND_TYPE);
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    // DECODE_PACKET 실패 → break → OnRecvPacket delegate 미호출
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
+    // DECODE_PACKET 실패 → break → OnRecvPacket sessionAccess 미호출
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
     EXPECT_EQ(processor->GetTPS(), 0);
     NetBuffer::Free(buf);
 }
@@ -625,51 +625,83 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_SendType_CanProcessPacketTru
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_SendType_DecryptSucceeds_OnRecvCalledAndTpsIncremented)
 {
     SetupRealCrypto();
-    mockDelegate.canProcessReturn = true;
-    mockDelegate.onRecvPacketReturn = true;
+    mockAccess.canProcessReturn = true;
+    mockAccess.onRecvPacketReturn = true;
     NetBuffer* buf = MakeEncryptedReceiveBuffer(
         PACKET_TYPE::SEND_TYPE,
         7,
         11,
         testKey.Get(),
-        mockDelegate.dummySalt,
+        mockAccess.dummySalt,
         false,
         PACKET_DIRECTION::CLIENT_TO_SERVER);
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 1);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 1);
+    EXPECT_EQ(mockAccess.onUnreliablePacketCount, 0);
     EXPECT_EQ(processor->GetTPS(), 1);
     NetBuffer::Free(buf);
 }
 
+TEST_F(RUDPPacketProcessorTest, UnreliablePacketUsesOnlyUnreliableAccessAfterAuthentication)
+{
+    SetupRealCrypto();
+    const auto validAddr = MakeValidAddrBuffer();
+    auto* buf = MakeEncryptedReceiveBuffer(PACKET_TYPE::UNRELIABLE_SEND_TYPE, 7, 11,
+        testKey.Get(), mockAccess.dummySalt, false, PACKET_DIRECTION::CLIENT_TO_SERVER_UNREL);
+
+    processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
+
+    EXPECT_EQ(mockAccess.onUnreliablePacketCount, 1);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
+    EXPECT_EQ(processor->GetTPS(), 1);
+    NetBuffer::Free(buf);
+}
+
+TEST_F(RUDPPacketProcessorTest, UnreliablePacketWithInvalidTagDoesNotReachSession)
+{
+    SetupRealCrypto();
+    const auto validAddr = MakeValidAddrBuffer();
+    auto* buf = MakeEncryptedReceiveBuffer(PACKET_TYPE::UNRELIABLE_SEND_TYPE, 7, 11,
+        testKey.Get(), mockAccess.dummySalt, false, PACKET_DIRECTION::CLIENT_TO_SERVER_UNREL);
+    buf->GetReadBufferPtr()[buf->GetUseSize() - 1] ^= 1;
+
+    processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
+
+    EXPECT_EQ(mockAccess.onUnreliablePacketCount, 0);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
+    EXPECT_EQ(processor->GetTPS(), 0);
+    NetBuffer::Free(buf);
+}
+
 // ============================================================
-// 이 테스트는 `SEND_TYPE` 패킷이 성공적으로 복호화된 후 `onRecvPacket` 델리게이트가 호출되지만, 델리게이트가 처리 실패를 반환(`false`)할 경우 TPS(Transactions Per Second) 카운터가 증가하지 않는지 검증합니다.
-// - 암호화 설정 후, `mockDelegate.onRecvPacketReturn`을 `false`로 설정하여 `onRecvPacket`이 실패를 반환하도록 모의합니다.
+// 이 테스트는 `SEND_TYPE` 패킷이 성공적으로 복호화된 후 `onRecvPacket` 함수가 호출되지만, 함수가 처리 실패를 반환(`false`)할 경우 TPS(Transactions Per Second) 카운터가 증가하지 않는지 검증합니다.
+// - 암호화 설정 후, `mockAccess.onRecvPacketReturn`을 `false`로 설정하여 `onRecvPacket`이 실패를 반환하도록 모의합니다.
 // - 유효한 암호화 키와 솔트를 사용하여 `SEND_TYPE` 패킷을 생성하고 `processor- > OnRecvPacket`을 호출합니다.
-// - **기대 상태 변화 : **`mockDelegate.onRecvPacketCount`는 1로 증가하지만, `processor- > GetTPS()`는 0을 유지합니다.
+// - **기대 상태 변화 : **`mockAccess.onRecvPacketCount`는 1로 증가하지만, `processor- > GetTPS()`는 0을 유지합니다.
 // - **실패 조건 : **`onRecvPacket`이 실패를 반환했음에도 불구하고 TPS 카운터가 증가하는 경우.
-// - **Side Effect : **`onRecvPacket` 델리게이트는 호출되지만, 그 반환 값에 따라 TPS 카운터 증가는 발생하지 않습니다.
+// - **Side Effect : **`onRecvPacket` 함수는 호출되지만, 그 반환 값에 따라 TPS 카운터 증가는 발생하지 않습니다.
 // ============================================================
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_SendType_OnRecvFails_TpsNotIncremented)
 {
     SetupRealCrypto();
-    mockDelegate.canProcessReturn = true;
-    mockDelegate.onRecvPacketReturn = false;
+    mockAccess.canProcessReturn = true;
+    mockAccess.onRecvPacketReturn = false;
     NetBuffer* buf = MakeEncryptedReceiveBuffer(
         PACKET_TYPE::SEND_TYPE,
         8,
         12,
         testKey.Get(),
-        mockDelegate.dummySalt,
+        mockAccess.dummySalt,
         false,
         PACKET_DIRECTION::CLIENT_TO_SERVER);
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 1);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 1);
     EXPECT_EQ(processor->GetTPS(), 0);
     NetBuffer::Free(buf);
 }
@@ -677,26 +709,26 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_SendType_OnRecvFails_TpsNotI
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_DisconnectType_CanProcessPacketFalse_DisconnectNotCalled)
 {
     SetupFakeKeyHandle();
-    mockDelegate.canProcessReturn = false;
+    mockAccess.canProcessReturn = false;
     NetBuffer* buf = MakeSingleBytePacketBuffer(PACKET_TYPE::DISCONNECT_TYPE);
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    EXPECT_EQ(mockDelegate.disconnectCount, 0);
+    EXPECT_EQ(mockAccess.disconnectCount, 0);
     NetBuffer::Free(buf);
 }
 
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_DisconnectType_CanProcessPacketTrue_DecryptFails_DisconnectNotCalled)
 {
     SetupFakeKeyHandle();
-    mockDelegate.canProcessReturn = true;
+    mockAccess.canProcessReturn = true;
     NetBuffer* buf = MakeSingleBytePacketBuffer(PACKET_TYPE::DISCONNECT_TYPE);
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    EXPECT_EQ(mockDelegate.disconnectCount, 0);
+    EXPECT_EQ(mockAccess.disconnectCount, 0);
     NetBuffer::Free(buf);
 }
 
@@ -709,26 +741,26 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_DisconnectType_CanProcessPac
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_SendReplyType_CanProcessPacketFalse_OnSendReplyNotCalled)
 {
     SetupFakeKeyHandle();
-    mockDelegate.canProcessReturn = false;
+    mockAccess.canProcessReturn = false;
     NetBuffer* buf = MakeSingleBytePacketBuffer(PACKET_TYPE::SEND_REPLY_TYPE);
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    EXPECT_EQ(mockDelegate.onSendReplyCount, 0);
+    EXPECT_EQ(mockAccess.onSendReplyCount, 0);
     NetBuffer::Free(buf);
 }
 
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_SendReplyType_CanProcessPacketTrue_DecryptFails_OnSendReplyNotCalled)
 {
     SetupFakeKeyHandle();
-    mockDelegate.canProcessReturn = true;
+    mockAccess.canProcessReturn = true;
     NetBuffer* buf = MakeSingleBytePacketBuffer(PACKET_TYPE::SEND_REPLY_TYPE);
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    EXPECT_EQ(mockDelegate.onSendReplyCount, 0);
+    EXPECT_EQ(mockAccess.onSendReplyCount, 0);
     NetBuffer::Free(buf);
 }
 
@@ -741,20 +773,20 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_SendReplyType_CanProcessPack
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_SendReplyType_DecryptSucceeds_OnSendReplyCalled)
 {
     SetupRealCrypto();
-    mockDelegate.canProcessReturn = true;
+    mockAccess.canProcessReturn = true;
     NetBuffer* buf = MakeEncryptedReceiveBuffer(
         PACKET_TYPE::SEND_REPLY_TYPE,
         9,
         0,
         testKey.Get(),
-        mockDelegate.dummySalt,
+        mockAccess.dummySalt,
         true,
         PACKET_DIRECTION::CLIENT_TO_SERVER_REPLY);
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    EXPECT_EQ(mockDelegate.onSendReplyCount, 1);
+    EXPECT_EQ(mockAccess.onSendReplyCount, 1);
     EXPECT_EQ(processor->GetTPS(), 0);
     NetBuffer::Free(buf);
 }
@@ -762,26 +794,26 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_SendReplyType_DecryptSucceed
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_HeartbeatReplyType_CanProcessPacketFalse_OnSendReplyNotCalled)
 {
     SetupFakeKeyHandle();
-    mockDelegate.canProcessReturn = false;
+    mockAccess.canProcessReturn = false;
     NetBuffer* buf = MakeSingleBytePacketBuffer(PACKET_TYPE::HEARTBEAT_REPLY_TYPE);
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    EXPECT_EQ(mockDelegate.onSendReplyCount, 0);
+    EXPECT_EQ(mockAccess.onSendReplyCount, 0);
     NetBuffer::Free(buf);
 }
 
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_HeartbeatReplyType_CanProcessPacketTrue_DecryptFails_OnSendReplyNotCalled)
 {
     SetupFakeKeyHandle();
-    mockDelegate.canProcessReturn = true;
+    mockAccess.canProcessReturn = true;
     NetBuffer* buf = MakeSingleBytePacketBuffer(PACKET_TYPE::HEARTBEAT_REPLY_TYPE);
     const auto validAddr = MakeValidAddrBuffer();
 
     processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-    EXPECT_EQ(mockDelegate.onSendReplyCount, 0);
+    EXPECT_EQ(mockAccess.onSendReplyCount, 0);
     NetBuffer::Free(buf);
 }
 
@@ -800,11 +832,11 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_UnknownType_DefaultCase_NoCr
     EXPECT_NO_THROW(
         processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr)));
 
-    // default 케이스는 어떤 delegate 메서드도 호출하지 않는다
-    EXPECT_EQ(mockDelegate.tryConnectCount, 0);
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
-    EXPECT_EQ(mockDelegate.onSendReplyCount, 0);
-    EXPECT_EQ(mockDelegate.disconnectCount, 0);
+    // default 케이스는 어떤 sessionAccess 메서드도 호출하지 않는다
+    EXPECT_EQ(mockAccess.tryConnectCount, 0);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
+    EXPECT_EQ(mockAccess.onSendReplyCount, 0);
+    EXPECT_EQ(mockAccess.disconnectCount, 0);
     EXPECT_EQ(processor->GetTPS(), 0);
     NetBuffer::Free(buf);
 }
@@ -848,7 +880,7 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_AllTypes_NoTpsIncrement)
     const auto validAddr = MakeValidAddrBuffer();
 
     // CanProcessPacket=true 상태에서 각 타입 처리 시도
-    mockDelegate.canProcessReturn = true;
+    mockAccess.canProcessReturn = true;
 
     const std::vector<PACKET_TYPE> allTypes = {
         PACKET_TYPE::CONNECT_TYPE,
@@ -879,41 +911,41 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_AllTypes_NoTpsIncrement)
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_ConnectDecryptSucceeds_ConnectsAndIncrementsCount)
 {
 	SetupRealCrypto();
-	mockDelegate.tryConnectReturn = true;
+	mockAccess.tryConnectReturn = true;
 	NetBuffer* buf = MakeEncryptedReceiveBuffer(
 		PACKET_TYPE::CONNECT_TYPE,
 		1,
 		0,
 		testKey.Get(),
-		mockDelegate.dummySalt,
+		mockAccess.dummySalt,
 		true,
 		PACKET_DIRECTION::CLIENT_TO_SERVER);
 	const auto validAddr = MakeValidAddrBuffer();
 
 	processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-	EXPECT_EQ(mockDelegate.tryConnectCount, 1);
-	EXPECT_EQ(mockDelegate.refreshLastRecvPacketTimeCount, 1);
+	EXPECT_EQ(mockAccess.tryConnectCount, 1);
+	EXPECT_EQ(mockAccess.refreshLastRecvPacketTimeCount, 1);
 	EXPECT_EQ(sessionManager.GetNowSessionCount(), 1);
 	EXPECT_EQ(sessionManager.GetAllConnectedCount(), 1u);
 	NetBuffer::Free(buf);
 }
 
 // ------------------------------------------------------------
-// 연결 delegate가 CONNECT 요청을 거부하면 현재 및 누적 연결 수가 증가하지 않는지 확인합니다.
+// TryConnect가 CONNECT 요청을 거부하면 현재 및 누적 연결 수가 증가하지 않는지 확인합니다.
 // ------------------------------------------------------------
-TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_ConnectDelegateRejects_CountRemainsZero)
+TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_TryConnectRejects_CountRemainsZero)
 {
 	SetupRealCrypto();
-	mockDelegate.tryConnectReturn = false;
+	mockAccess.tryConnectReturn = false;
 	NetBuffer* buf = MakeEncryptedReceiveBuffer(
-		PACKET_TYPE::CONNECT_TYPE, 2, 0, testKey.Get(), mockDelegate.dummySalt, true,
+		PACKET_TYPE::CONNECT_TYPE, 2, 0, testKey.Get(), mockAccess.dummySalt, true,
 		PACKET_DIRECTION::CLIENT_TO_SERVER);
 	const auto validAddr = MakeValidAddrBuffer();
 
 	processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-	EXPECT_EQ(mockDelegate.tryConnectCount, 1);
+	EXPECT_EQ(mockAccess.tryConnectCount, 1);
 	EXPECT_EQ(sessionManager.GetNowSessionCount(), 0);
 	EXPECT_EQ(sessionManager.GetAllConnectedCount(), 0u);
 	NetBuffer::Free(buf);
@@ -925,16 +957,16 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_ConnectDelegateRejects_Count
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_DisconnectDecryptSucceeds_CallsDisconnect)
 {
 	SetupRealCrypto();
-	mockDelegate.canProcessReturn = true;
+	mockAccess.canProcessReturn = true;
 	NetBuffer* buf = MakeEncryptedReceiveBuffer(
-		PACKET_TYPE::DISCONNECT_TYPE, 3, 0, testKey.Get(), mockDelegate.dummySalt, true,
+		PACKET_TYPE::DISCONNECT_TYPE, 3, 0, testKey.Get(), mockAccess.dummySalt, true,
 		PACKET_DIRECTION::CLIENT_TO_SERVER);
 	const auto validAddr = MakeValidAddrBuffer();
 
 	processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-	EXPECT_EQ(mockDelegate.disconnectCount, 1);
-	EXPECT_EQ(mockDelegate.refreshLastRecvPacketTimeCount, 1);
+	EXPECT_EQ(mockAccess.disconnectCount, 1);
+	EXPECT_EQ(mockAccess.refreshLastRecvPacketTimeCount, 1);
 	NetBuffer::Free(buf);
 }
 
@@ -944,55 +976,55 @@ TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_DisconnectDecryptSucceeds_Ca
 TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_HeartbeatReplyDecryptSucceeds_CallsReplyHandler)
 {
 	SetupRealCrypto();
-	mockDelegate.canProcessReturn = true;
+	mockAccess.canProcessReturn = true;
 	NetBuffer* buf = MakeEncryptedReceiveBuffer(
-		PACKET_TYPE::HEARTBEAT_REPLY_TYPE, 4, 0, testKey.Get(), mockDelegate.dummySalt, true,
+		PACKET_TYPE::HEARTBEAT_REPLY_TYPE, 4, 0, testKey.Get(), mockAccess.dummySalt, true,
 		PACKET_DIRECTION::CLIENT_TO_SERVER_REPLY);
 	const auto validAddr = MakeValidAddrBuffer();
 
 	processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-	EXPECT_EQ(mockDelegate.onSendReplyCount, 1);
-	EXPECT_EQ(mockDelegate.refreshLastRecvPacketTimeCount, 1);
+	EXPECT_EQ(mockAccess.onSendReplyCount, 1);
+	EXPECT_EQ(mockAccess.refreshLastRecvPacketTimeCount, 1);
 	NetBuffer::Free(buf);
 }
 
 // ------------------------------------------------------------
-// 인증 태그가 변조된 패킷이 delegate와 TPS 집계까지 전달되지 않는지 확인합니다.
+// 인증 태그가 변조된 패킷이 세션 처리 함수와 TPS 집계까지 전달되지 않는지 확인합니다.
 // ------------------------------------------------------------
-TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_TamperedAuthTagDoesNotReachDelegate)
+TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_TamperedAuthTagDoesNotReachSessionAccess)
 {
 	SetupRealCrypto();
-	mockDelegate.canProcessReturn = true;
+	mockAccess.canProcessReturn = true;
 	NetBuffer* buf = MakeEncryptedReceiveBuffer(
-		PACKET_TYPE::SEND_TYPE, 5, 77, testKey.Get(), mockDelegate.dummySalt, false,
+		PACKET_TYPE::SEND_TYPE, 5, 77, testKey.Get(), mockAccess.dummySalt, false,
 		PACKET_DIRECTION::CLIENT_TO_SERVER);
 	*(buf->GetWriteBufferPtr() - 1) ^= 0x01;
 	const auto validAddr = MakeValidAddrBuffer();
 
 	processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-	EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
-	EXPECT_EQ(mockDelegate.refreshLastRecvPacketTimeCount, 0);
+	EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
+	EXPECT_EQ(mockAccess.refreshLastRecvPacketTimeCount, 0);
 	EXPECT_EQ(processor->GetTPS(), 0);
 	NetBuffer::Free(buf);
 }
 
 // ------------------------------------------------------------
-// 잘못된 패킷 방향으로 암호화된 데이터가 인증에 실패하고 delegate에 전달되지 않는지 확인합니다.
+// 잘못된 패킷 방향으로 암호화된 데이터가 인증에 실패하고 세션 처리 함수에 전달되지 않는지 확인합니다.
 // ------------------------------------------------------------
-TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_WrongDirectionDoesNotReachDelegate)
+TEST_F(RUDPPacketProcessorTest, ProcessByPacketType_WrongDirectionDoesNotReachSessionAccess)
 {
 	SetupRealCrypto();
-	mockDelegate.canProcessReturn = true;
+	mockAccess.canProcessReturn = true;
 	NetBuffer* buf = MakeEncryptedReceiveBuffer(
-		PACKET_TYPE::SEND_TYPE, 6, 78, testKey.Get(), mockDelegate.dummySalt, false,
+		PACKET_TYPE::SEND_TYPE, 6, 78, testKey.Get(), mockAccess.dummySalt, false,
 		PACKET_DIRECTION::SERVER_TO_CLIENT);
 	const auto validAddr = MakeValidAddrBuffer();
 
 	processor->OnRecvPacket(session, *buf, std::span<const unsigned char>(validAddr));
 
-	EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
-	EXPECT_EQ(mockDelegate.refreshLastRecvPacketTimeCount, 0);
+	EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
+	EXPECT_EQ(mockAccess.refreshLastRecvPacketTimeCount, 0);
 	NetBuffer::Free(buf);
 }

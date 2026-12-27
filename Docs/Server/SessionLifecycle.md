@@ -125,7 +125,7 @@ InitSessionCrypto(*session);
 sendBuffer.Init();
 sendBuffer << RUDP_PROTOCOL_VERSION << CONNECT_RESULT_CODE::SUCCESS;
 SetSessionInfoToBuffer(*session, rudpServerIP, sendBuffer);
-sessionDelegate.SetSessionReservedTime(*session, GetTickCount64());
+sessionAccess.SetSessionReservedTime(*session, GetTickCount64());
 
 // 5. ReserveSession()이 반환된 뒤 호출자가 성공 또는 실패 응답을 TLS로 전송한다.
 SendSessionInfoToClient(...);

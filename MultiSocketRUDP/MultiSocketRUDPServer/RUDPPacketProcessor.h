@@ -4,7 +4,7 @@
 
 class RUDPSession;
 class RUDPSessionManager;
-class ISessionDelegate;
+class ISessionPacketProcessingAccess;
 
 // ----------------------------------------
 // @brief RUDP 패킷을 유형별로 처리하는 클래스입니다.
@@ -12,7 +12,7 @@ class ISessionDelegate;
 class RUDPPacketProcessor
 {
 public:
-    RUDPPacketProcessor(RUDPSessionManager& inSessionManager, ISessionDelegate& inSessionDelegate);
+    RUDPPacketProcessor(RUDPSessionManager& inSessionManager, ISessionPacketProcessingAccess& inSessionAccess);
     ~RUDPPacketProcessor() = default;
 
     RUDPPacketProcessor(const RUDPPacketProcessor&) = delete;
@@ -47,7 +47,7 @@ public:
 
 private:
 	RUDPSessionManager& sessionManager;
-    ISessionDelegate& sessionDelegate;
+    ISessionPacketProcessingAccess& sessionAccess;
 
 private:
     std::atomic_int32_t tps{};

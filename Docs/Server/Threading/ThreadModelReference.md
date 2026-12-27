@@ -413,14 +413,14 @@ void RUDPSessionManager::HeartbeatCheck(const unsigned long long now) const
 
         if (session->IsConnected()) {
             // ① CONNECTED 세션: 하트비트 전송
-            sessionDelegate.SendHeartbeatPacket(*session, now);
+            sessionAccess.SendHeartbeatPacket(*session, now);
             // → HEARTBEAT_TYPE 패킷 전송 (AES-GCM, 재전송 추적됨)
 
         } else if (session->IsReserved()) {
             // ② RESERVED 세션: 30초 타임아웃 체크
-            if (sessionDelegate.CheckReservedSessionTimeout(*session, now)) {
+            if (sessionAccess.CheckReservedSessionTimeout(*session, now)) {
                 // RUDPSession::reservedSessionTimeoutMs 기본값 = 30000ms
-                sessionDelegate.AbortReservedSession(*session);
+                sessionAccess.AbortReservedSession(*session);
                 // → TryAbortReserved() CAS: RESERVED → RELEASING_BY_ABORT_RESERVED
                 // → 공통 release queue 등록
                 // → close → drain → cleanup → ReleaseSession
@@ -599,7 +599,7 @@ worker stop은 모든 세션이 unused pool로 반환된 뒤에만 요청한다.
   │
   └─ sessionManager.HeartbeatCheck(now)
       → sessionList에서 CONNECTED/RESERVED 세션 분기
-      → CONNECTED: sessionDelegate.SendHeartbeatPacket(*session, now)
+      → CONNECTED: sessionAccess.SendHeartbeatPacket(*session, now)
       → HEARTBEAT_TYPE 패킷 전송
       → retransmissionSchedulers[session.threadId]에 schedule 등록
       → Retransmission Thread가 추적

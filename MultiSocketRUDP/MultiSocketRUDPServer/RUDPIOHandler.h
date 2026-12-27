@@ -13,7 +13,7 @@ namespace MultiSocketRUDP
 }
 
 class IRIOManager;
-class ISessionDelegate;
+class ISessionSendRecvAccess;
 class MultiSocketRUDPCore;
 class RUDPSession;
 
@@ -68,7 +68,7 @@ class RUDPIOHandler : public IIOHandler
 public:
 	RUDPIOHandler(MultiSocketRUDPCore& inCore
 		, IRIOManager& inRioManager
-		, ISessionDelegate& inSessionDelegate
+		, ISessionSendRecvAccess& inSessionAccess
 		, CTLSMemoryPool<IOContext>& contextPool
 		, std::vector<std::unique_ptr<RetransmissionScheduler>>& retransmissionSchedulers
 		, BYTE inMaxHoldingPacketQueueSize
@@ -154,7 +154,7 @@ private:
 private:
 	MultiSocketRUDPCore& core;
 	IRIOManager& rioManager;
-	ISessionDelegate& sessionDelegate;
+	ISessionSendRecvAccess& sessionAccess;
 	CTLSMemoryPool<IOContext>& contextPool;
 	std::vector<std::unique_ptr<RetransmissionScheduler>>& retransmissionSchedulers;
 

@@ -130,7 +130,7 @@ bool MultiSocketRUDPCore::StartServer(const std::wstring& coreOptionFilePath, co
 		return false;
 	}
 
-	sessionManager = std::make_unique<RUDPSessionManager>(numOfSockets, *this, sessionDelegate);
+	sessionManager = std::make_unique<RUDPSessionManager>(numOfSockets, *this, sessionAccess);
 	if (sessionManager == nullptr)
 	{
 		LOG_ERROR("Session manager creation failed");
@@ -454,8 +454,8 @@ bool MultiSocketRUDPCore::InitRIO()
 	bool result = true;
 	do
 	{
-		rioManager = std::make_unique<RIOManager>(sessionDelegate);
-		ioHandler = std::make_unique<RUDPIOHandler>(*this, *rioManager, sessionDelegate, contextPool, retransmissionSchedulers, maxHoldingPacketQueueSize, retransmissionMs,
+		rioManager = std::make_unique<RIOManager>(sessionAccess);
+		ioHandler = std::make_unique<RUDPIOHandler>(*this, *rioManager, sessionAccess, contextPool, retransmissionSchedulers, maxHoldingPacketQueueSize, retransmissionMs,
 			simulatedPacketLossPercent, simulatedPacketLossSeed);
 		if (rioManager == nullptr || ioHandler == nullptr)
 		{
@@ -478,7 +478,7 @@ bool MultiSocketRUDPCore::InitRIO()
 bool MultiSocketRUDPCore::RunAllThreads()
 {
 	threadManager = std::make_unique<RUDPThreadManager>();
-	packetProcessor = std::make_unique<RUDPPacketProcessor>(*sessionManager, sessionDelegate);
+	packetProcessor = std::make_unique<RUDPPacketProcessor>(*sessionManager, sessionAccess);
 	if (threadManager == nullptr || packetProcessor == nullptr)
 	{
 		LOG_ERROR("ThreadManager or PacketProcessor creation failed");
@@ -579,7 +579,7 @@ void MultiSocketRUDPCore::StartWorkerThreads()
 bool MultiSocketRUDPCore::StartSessionBroker()
 {
 	Sleep(1000);
-	sessionBroker = std::make_unique<RUDPSessionBroker>(*this, sessionDelegate, sessionBrokerCertificateConfig);
+	sessionBroker = std::make_unique<RUDPSessionBroker>(*this, sessionAccess, sessionBrokerCertificateConfig);
 	if (not sessionBroker->Start(sessionBrokerPort, coreServerIp))
 	{
 		LOG_ERROR("RunSessionBroker failed");

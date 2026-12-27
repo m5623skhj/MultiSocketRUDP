@@ -180,7 +180,7 @@ public:
 
 > 반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
 
-현재 `RUDPPacketProcessor` 생성자는 `RUDPSessionManager&`와 `ISessionDelegate&`만 받으며 정적 `PacketCryptoHelper`를 직접 호출한다. adapter는 별도 테스트용 추상화이며 프로세서에 주입되는 운영 경로가 아니다. adapter의 `SetHeader()`는 `extraSize`를 받지 않고 기본값 `0`으로 호출한다.
+현재 `RUDPPacketProcessor` 생성자는 `RUDPSessionManager&`와 `ISessionPacketProcessingAccess&`만 받으며 정적 `PacketCryptoHelper`를 직접 호출한다. adapter는 별도 테스트용 추상화이며 프로세서에 주입되는 운영 경로가 아니다. adapter의 `SetHeader()`는 `extraSize`를 받지 않고 기본값 `0`으로 호출한다.
 
 ---
 

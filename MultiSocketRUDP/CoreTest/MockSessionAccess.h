@@ -1,9 +1,25 @@
 #pragma once
-#include "ISessionDelegate.h"
+#include "ISessionRIOInitAccess.h"
+#include "ISessionLifecycleAccess.h"
+#include "ISessionPacketProcessingAccess.h"
+#include "ISessionSendRecvAccess.h"
+#include "ISessionReservationAccess.h"
+#include <ws2tcpip.h>
+#include <algorithm>
 #include <deque>
 #include <functional>
+#include <memory>
+#include <mutex>
+#include "../Common/etc/CoreConstants.h"
+#include "PacketSequenceSetKey.h"
+#include "RecvBuffer.h"
 
-class MockSessionDelegate final : public ISessionDelegate
+class MockSessionAccess final
+	: public ISessionRIOInitAccess
+	, public ISessionLifecycleAccess
+	, public ISessionPacketProcessingAccess
+	, public ISessionSendRecvAccess
+	, public ISessionReservationAccess
 {
 public:
     std::function<void()> afterQueueSizeRead;
@@ -25,8 +41,6 @@ public:
 
     void RecvContextReset(RUDPSession&) override { ++recvContextResetCount; }
     [[nodiscard]]
-    std::shared_ptr<IOContext> GetRecvBufferContext(const RUDPSession&) override { return recvBufferContextReturn; }
-    [[nodiscard]]
     RecvBuffer& GetRecvBuffer(RUDPSession& session) override { return dummyRecvBuffer; }
     [[nodiscard]]
     RIO_RQ GetRecvRIORQ(const RUDPSession&) override { return recvRIORQReturn; }
@@ -35,8 +49,6 @@ public:
     std::atomic<IO_MODE>& GetSendIOMode(RUDPSession&) override { return dummyIOMode; }
     [[nodiscard]]
     bool IsNothingToSend(RUDPSession&) override { return isNothingToSendReturn; }
-    [[nodiscard]]
-    bool IsSendPacketInfoQueueEmpty(RUDPSession&) override { return isSendPacketInfoQueueEmpty; }
     [[nodiscard]]
     SendPacketInfo* TryGetFrontAndPop(RUDPSession&) override
     {
@@ -51,8 +63,6 @@ public:
         return tryGetFrontReturn;
     }
 
-    [[nodiscard]]
-    SendPacketInfo* GetReservedSendPacketInfo(RUDPSession&) override { return reservedSendReturn; }
     [[nodiscard]]
     SendPacketInfo* TakeReservedSendPacketInfo(RUDPSession&) override
     {
@@ -104,6 +114,13 @@ public:
     {
         ++onRecvPacketCount;
         return onRecvPacketReturn;
+    }
+
+    [[nodiscard]]
+    bool OnUnreliablePacket(RUDPSession&, NetBuffer&) override
+    {
+        ++onUnreliablePacketCount;
+        return onUnreliablePacketReturn;
     }
 
 	void RefreshLastRecvPacketTime(RUDPSession&, unsigned long long now) override
@@ -159,7 +176,7 @@ public:
     void ResetCounts()
     {
         initializeSessionRIOCount = recvContextResetCount
-            = tryConnectCount = onRecvPacketCount = onSendReplyCount
+            = tryConnectCount = onRecvPacketCount = onUnreliablePacketCount = onSendReplyCount
             = disconnectCount = sendHeartbeatCount = abortReservedCount
             = refreshLastRecvPacketTimeCount = 0;
     }
@@ -172,6 +189,8 @@ public:
     bool canProcessReturn = true;
     bool onRecvPacketReturn = true;
     int onRecvPacketCount = 0;
+    bool onUnreliablePacketReturn = true;
+    int onUnreliablePacketCount = 0;
     int onSendReplyCount = 0;
     int disconnectCount = 0;
 
@@ -180,7 +199,6 @@ public:
 
     std::atomic<IO_MODE> dummyIOMode{};
     bool isNothingToSendReturn = true;
-    bool isSendPacketInfoQueueEmpty = true;
     SendPacketInfo* tryGetFrontReturn = nullptr;
     std::deque<SendPacketInfo*> queuedSendPacketInfos;
     SendPacketInfo* reservedSendReturn = nullptr;
@@ -191,7 +209,7 @@ public:
     std::set<MultiSocketRUDP::PacketSequenceSetKey> dummySeqSet;
     mutable std::mutex dummySeqMutex;
 
-    unsigned char dummyKey[32]{};
+    unsigned char dummyKey[SESSION_KEY_SIZE]{};
     unsigned char dummySalt[16]{};
     BCRYPT_KEY_HANDLE dummyKeyHandle = nullptr;
     unsigned char dummyKeyObjBuf[256]{};

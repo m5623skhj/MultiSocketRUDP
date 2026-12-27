@@ -9,7 +9,7 @@
 #include "RUDPSession.h"
 #include <queue>
 #include <vector>
-#include "RUDPSessionFunctionDelegate.h"
+#include "RUDPSessionAccess.h"
 #include "IOContext.h"
 #include "RUDPSessionManager.h"
 #include <functional>
@@ -359,8 +359,8 @@ private:
 	void SignalRecvLogicThread(BYTE threadId);
 
 private:
-	// Dependencies below retain references to this delegate, so it must outlive them.
-	RUDPSessionFunctionDelegate sessionDelegate;
+	// Dependencies below retain references to this access object, so it must outlive them.
+	RUDPSessionAccess sessionAccess;
 	CTLSMemoryPool<IOContext> contextPool;
 	std::unique_ptr<RIOManager> rioManager;
 	std::unique_ptr<RUDPPacketProcessor> packetProcessor;

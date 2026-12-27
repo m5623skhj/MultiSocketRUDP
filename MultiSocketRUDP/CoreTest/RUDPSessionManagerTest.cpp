@@ -4,9 +4,9 @@
 #include "MultiSocketRUDPCore.h"
 #include "CoreAccess.h"
 #include "../Common/etc/UtilFunc.h"
-#include "RUDPSessionFunctionDelegate.h"
+#include "RUDPSessionAccess.h"
 #include "RUDPSessionManager.h"
-#include "MockSessionDelegate.h"
+#include "MockSessionAccess.h"
 #include "RUDPSessionTestAccess.h"
 #include "MultiSocketRUDPCoreTestAccess.h"
 #include <array>
@@ -420,13 +420,13 @@ class RUDPSessionManagerTest : public ::testing::Test
 {
 protected:
 	MultiSocketRUDPCore core{ L"", L"" };
-	RUDPSessionFunctionDelegate delegate;
+	RUDPSessionAccess sessionAccess;
 };
 
 TEST_F(RUDPSessionManagerTest, AcquireExhaustsPoolWithUniqueSessionIds)
 {
 	constexpr unsigned short maxSessions = 8;
-	RUDPSessionManager manager{ maxSessions, core, delegate };
+	RUDPSessionManager manager{ maxSessions, core, sessionAccess };
 	ASSERT_TRUE(manager.Initialize(3, [this](MultiSocketRUDPCore&) { return new ManagerTestSession(core); }));
 
 	std::set<SessionIdType> ids;
@@ -445,7 +445,7 @@ TEST_F(RUDPSessionManagerTest, AcquireExhaustsPoolWithUniqueSessionIds)
 TEST_F(RUDPSessionManagerTest, ConcurrentAcquireNeverReturnsDuplicateSession)
 {
 	constexpr unsigned short maxSessions = 32;
-	RUDPSessionManager manager{ maxSessions, core, delegate };
+	RUDPSessionManager manager{ maxSessions, core, sessionAccess };
 	ASSERT_TRUE(manager.Initialize(4, [this](MultiSocketRUDPCore&) { return new ManagerTestSession(core); }));
 
 	std::mutex resultLock;
@@ -472,7 +472,7 @@ TEST_F(RUDPSessionManagerTest, ConcurrentAcquireNeverReturnsDuplicateSession)
 TEST_F(RUDPSessionManagerTest, InvalidReleaseRequestBlocksPoolWithoutRemovingFreeSlots)
 {
 	constexpr unsigned short maxSessions = 2;
-	RUDPSessionManager manager{ maxSessions, core, delegate };
+	RUDPSessionManager manager{ maxSessions, core, sessionAccess };
 	ASSERT_TRUE(manager.Initialize(1, [this](MultiSocketRUDPCore&) { return new ManagerTestSession(core); }));
 
 	RUDPSession* target = nullptr;
@@ -486,7 +486,7 @@ TEST_F(RUDPSessionManagerTest, InvalidReleaseRequestBlocksPoolWithoutRemovingFre
 TEST_F(RUDPSessionManagerTest, ResolveRejectsSessionThatIsNotReleasing)
 {
 	constexpr unsigned short maxSessions = 1;
-	RUDPSessionManager manager{ maxSessions, core, delegate };
+	RUDPSessionManager manager{ maxSessions, core, sessionAccess };
 	ASSERT_TRUE(manager.Initialize(1, [this](MultiSocketRUDPCore&) { return new ManagerTestSession(core); }));
 
 	auto* session = manager.AcquireSession();
@@ -510,7 +510,7 @@ TEST_F(RUDPSessionManagerTest, ResolveRejectsSessionThatIsNotReleasing)
 // 상태 변화: GetNowSessionCount는 0이 되고, GetAllConnectedCount는 1u로, GetAllDisconnectedCount는 1u로, GetAllDisconnectedByRetransmissionCount는 1u로 업데이트됩니다.
 TEST_F(RUDPSessionManagerTest, DecrementConnectedCountTracksRetransmissionDisconnect)
 {
-	RUDPSessionManager manager{ 0, core, delegate };
+	RUDPSessionManager manager{ 0, core, sessionAccess };
 	manager.IncrementConnectedCount();
 
 	manager.DecrementConnectedCount(DISCONNECT_REASON::BY_RETRANSMISSION);
@@ -527,7 +527,7 @@ TEST_F(RUDPSessionManagerTest, DecrementConnectedCountTracksRetransmissionDiscon
 // 연결 끊김 관련 통계는 업데이트되지 않습니다.
 TEST_F(RUDPSessionManagerTest, DecrementConnectedCountIgnoresAbortReserved)
 {
-	RUDPSessionManager manager{ 0, core, delegate };
+	RUDPSessionManager manager{ 0, core, sessionAccess };
 	manager.IncrementConnectedCount();
 
 	manager.DecrementConnectedCount(DISCONNECT_REASON::BY_ABORT_RESERVED);
@@ -543,7 +543,7 @@ TEST_F(RUDPSessionManagerTest, DecrementConnectedCountIgnoresAbortReserved)
 // ------------------------------------------------------------
 TEST_F(RUDPSessionManagerTest, InitializeRejectsNullFactoryAndRemainsUninitialized)
 {
-	RUDPSessionManager manager{ 2, core, delegate };
+	RUDPSessionManager manager{ 2, core, sessionAccess };
 	SessionFactoryFunc factory;
 
 	EXPECT_FALSE(manager.Initialize(1, std::move(factory)));
@@ -557,7 +557,7 @@ TEST_F(RUDPSessionManagerTest, InitializeRejectsNullFactoryAndRemainsUninitializ
 // ------------------------------------------------------------
 TEST_F(RUDPSessionManagerTest, RepeatedInitializeDoesNotRecreatePool)
 {
-	RUDPSessionManager manager{ 3, core, delegate };
+	RUDPSessionManager manager{ 3, core, sessionAccess };
 	int factoryCallCount = 0;
 	ASSERT_TRUE(manager.Initialize(1, [&](MultiSocketRUDPCore&)
 	{
@@ -579,7 +579,7 @@ TEST_F(RUDPSessionManagerTest, RepeatedInitializeDoesNotRecreatePool)
 // ------------------------------------------------------------
 TEST_F(RUDPSessionManagerTest, ReleasingSessionReturnsToPoolAndIsReinitializedForReuse)
 {
-	RUDPSessionManager manager{ 1, core, delegate };
+	RUDPSessionManager manager{ 1, core, sessionAccess };
 	ASSERT_TRUE(manager.Initialize(1, [this](MultiSocketRUDPCore&) { return new ManagerTestSession(core); }));
 	RUDPSession* session = manager.AcquireSession();
 	ASSERT_NE(session, nullptr);
@@ -607,8 +607,8 @@ TEST_F(RUDPSessionManagerTest, ReleasingSessionReturnsToPoolAndIsReinitializedFo
 // ------------------------------------------------------------
 TEST_F(RUDPSessionManagerTest, CloseAndClearVisitEverySessionAndResetManagerState)
 {
-	MockSessionDelegate mockDelegate;
-	RUDPSessionManager manager{ 3, core, mockDelegate };
+	MockSessionAccess mockAccess;
+	RUDPSessionManager manager{ 3, core, mockAccess };
 	ManagerTestSession::destroyedCount.store(0);
 	ASSERT_TRUE(manager.Initialize(1, [this](MultiSocketRUDPCore&) { return new ManagerTestSession(core); }));
 	manager.IncrementConnectedCount();
@@ -617,7 +617,7 @@ TEST_F(RUDPSessionManagerTest, CloseAndClearVisitEverySessionAndResetManagerStat
 	EXPECT_EQ(manager.GetNowSessionCount(), 1);
 
 	manager.ClearAllSessions();
-	EXPECT_EQ(mockDelegate.recvContextResetCount, 3);
+	EXPECT_EQ(mockAccess.recvContextResetCount, 3);
 	EXPECT_EQ(ManagerTestSession::destroyedCount.load(), 3);
 	EXPECT_FALSE(manager.IsInitialized());
 	EXPECT_EQ(manager.GetUnusedSessionCount(), 0);
@@ -628,8 +628,8 @@ TEST_F(RUDPSessionManagerTest, CloseAndClearVisitEverySessionAndResetManagerStat
 // ------------------------------------------------------------
 TEST_F(RUDPSessionManagerTest, CloseAllSessionsRoutesReservedSessionsToAbortPath)
 {
-	MockSessionDelegate mockDelegate;
-	RUDPSessionManager manager{ 1, core, mockDelegate };
+	MockSessionAccess mockAccess;
+	RUDPSessionManager manager{ 1, core, mockAccess };
 	ASSERT_TRUE(manager.Initialize(1, [this](MultiSocketRUDPCore&) { return new ManagerTestSession(core); }));
 	RUDPSession* reserved = manager.AcquireSession();
 	ASSERT_NE(reserved, nullptr);
@@ -638,7 +638,7 @@ TEST_F(RUDPSessionManagerTest, CloseAllSessionsRoutesReservedSessionsToAbortPath
 
 	manager.CloseAllSessions();
 
-	EXPECT_EQ(mockDelegate.abortReservedCount, 1);
+	EXPECT_EQ(mockAccess.abortReservedCount, 1);
 	EXPECT_TRUE(reserved->IsReserved());
 	EXPECT_EQ(manager.GetNowSessionCount(), 1);
 }
@@ -648,7 +648,7 @@ TEST_F(RUDPSessionManagerTest, CloseAllSessionsRoutesReservedSessionsToAbortPath
 // ------------------------------------------------------------
 TEST_F(RUDPSessionManagerTest, StateFilteredGettersReturnOnlyUsingSessions)
 {
-	RUDPSessionManager manager{ 2, core, delegate };
+	RUDPSessionManager manager{ 2, core, sessionAccess };
 	ASSERT_TRUE(manager.Initialize(1, [this](MultiSocketRUDPCore&) { return new ManagerTestSession(core); }));
 	RUDPSession* reserved = manager.AcquireSession();
 	ASSERT_NE(reserved, nullptr);
@@ -666,9 +666,9 @@ TEST_F(RUDPSessionManagerTest, StateFilteredGettersReturnOnlyUsingSessions)
 // ------------------------------------------------------------
 TEST_F(RUDPSessionManagerTest, HeartbeatCheckRoutesConnectedAndTimedOutReservedSessions)
 {
-	MockSessionDelegate mockDelegate;
-	mockDelegate.checkReservedTimeoutReturn = true;
-	RUDPSessionManager manager{ 3, core, mockDelegate };
+	MockSessionAccess mockAccess;
+	mockAccess.checkReservedTimeoutReturn = true;
+	RUDPSessionManager manager{ 3, core, mockAccess };
 	ASSERT_TRUE(manager.Initialize(1, [this](MultiSocketRUDPCore&) { return new ManagerTestSession(core); }));
 	RUDPSession* connected = manager.AcquireSession();
 	RUDPSession* reserved = manager.AcquireSession();
@@ -679,8 +679,8 @@ TEST_F(RUDPSessionManagerTest, HeartbeatCheckRoutesConnectedAndTimedOutReservedS
 
 	manager.HeartbeatCheck(1234);
 
-	EXPECT_EQ(mockDelegate.sendHeartbeatCount, 1);
-	EXPECT_EQ(mockDelegate.abortReservedCount, 1);
+	EXPECT_EQ(mockAccess.sendHeartbeatCount, 1);
+	EXPECT_EQ(mockAccess.abortReservedCount, 1);
 }
 
 // ------------------------------------------------------------
@@ -688,9 +688,9 @@ TEST_F(RUDPSessionManagerTest, HeartbeatCheckRoutesConnectedAndTimedOutReservedS
 // ------------------------------------------------------------
 TEST_F(RUDPSessionManagerTest, HeartbeatCheckDoesNotAbortReservedSessionBeforeTimeout)
 {
-	MockSessionDelegate mockDelegate;
-	mockDelegate.checkReservedTimeoutReturn = false;
-	RUDPSessionManager manager{ 1, core, mockDelegate };
+	MockSessionAccess mockAccess;
+	mockAccess.checkReservedTimeoutReturn = false;
+	RUDPSessionManager manager{ 1, core, mockAccess };
 	ASSERT_TRUE(manager.Initialize(1, [this](MultiSocketRUDPCore&) { return new ManagerTestSession(core); }));
 	RUDPSession* reserved = manager.AcquireSession();
 	ASSERT_NE(reserved, nullptr);
@@ -698,13 +698,13 @@ TEST_F(RUDPSessionManagerTest, HeartbeatCheckDoesNotAbortReservedSessionBeforeTi
 
 	manager.HeartbeatCheck(99);
 
-	EXPECT_EQ(mockDelegate.sendHeartbeatCount, 0);
-	EXPECT_EQ(mockDelegate.abortReservedCount, 0);
+	EXPECT_EQ(mockAccess.sendHeartbeatCount, 0);
+	EXPECT_EQ(mockAccess.abortReservedCount, 0);
 }
 
 TEST_F(RUDPSessionManagerTest, InitializeRejectsZeroWorkerThreadsBeforeCallingFactory)
 {
-	RUDPSessionManager manager{ 2, core, delegate };
+	RUDPSessionManager manager{ 2, core, sessionAccess };
 	int factoryCallCount = 0;
 
 	EXPECT_FALSE(manager.Initialize(0, [&](MultiSocketRUDPCore&)
@@ -721,7 +721,7 @@ TEST_F(RUDPSessionManagerTest, InitializeRejectsZeroWorkerThreadsBeforeCallingFa
 TEST_F(RUDPSessionManagerTest, NullFactoryResultRollsBackPartialPoolAndAllowsRetry)
 {
 	ManagerTestSession::destroyedCount.store(0);
-	RUDPSessionManager manager{ 3, core, delegate };
+	RUDPSessionManager manager{ 3, core, sessionAccess };
 	int failedFactoryCallCount = 0;
 
 	EXPECT_FALSE(manager.Initialize(1, [&](MultiSocketRUDPCore&) -> RUDPSession*
@@ -749,7 +749,7 @@ TEST_F(RUDPSessionManagerTest, NullFactoryResultRollsBackPartialPoolAndAllowsRet
 TEST_F(RUDPSessionManagerTest, WrongCoreRollsBackPartialPoolAndAllowsRetry)
 {
 	MultiSocketRUDPCore otherCore{ L"", L"" };
-	RUDPSessionManager manager{ 3, core, delegate };
+	RUDPSessionManager manager{ 3, core, sessionAccess };
 	ManagerTestSession::destroyedCount.store(0);
 	int factoryCalls = 0;
 
@@ -769,7 +769,7 @@ TEST_F(RUDPSessionManagerTest, WrongCoreRollsBackPartialPoolAndAllowsRetry)
 TEST_F(RUDPSessionManagerTest, ThrowingFactoryRollsBackPartialPoolAndAllowsRetry)
 {
 	ManagerTestSession::destroyedCount.store(0);
-	RUDPSessionManager manager{ 3, core, delegate };
+	RUDPSessionManager manager{ 3, core, sessionAccess };
 	int failedFactoryCallCount = 0;
 
 	EXPECT_FALSE(manager.Initialize(1, [&](MultiSocketRUDPCore&) -> RUDPSession*
@@ -793,7 +793,7 @@ TEST_F(RUDPSessionManagerTest, ThrowingFactoryRollsBackPartialPoolAndAllowsRetry
 
 TEST_F(RUDPSessionManagerTest, NormalAndErrorDisconnectsUpdateStatistics)
 {
-	RUDPSessionManager manager{ 0, core, delegate };
+	RUDPSessionManager manager{ 0, core, sessionAccess };
 	manager.IncrementConnectedCount();
 	manager.IncrementConnectedCount();
 
@@ -808,7 +808,7 @@ TEST_F(RUDPSessionManagerTest, NormalAndErrorDisconnectsUpdateStatistics)
 
 TEST_F(RUDPSessionManagerTest, DisconnectCountDoesNotUnderflowWhenAlreadyZero)
 {
-	RUDPSessionManager manager{ 0, core, delegate };
+	RUDPSessionManager manager{ 0, core, sessionAccess };
 
 	manager.DecrementConnectedCount(DISCONNECT_REASON::NORMAL);
 

@@ -70,10 +70,10 @@ bool RUDPSessionManager::Initialize(
         }
 
         // ② sessionId 설정 = 인덱스 (불변식: sessionList[id] = session with id==i)
-        sessionDelegate.SetSessionId(*session, static_cast<SessionIdType>(i));
+        sessionAccess.SetSessionId(*session, static_cast<SessionIdType>(i));
 
         // ③ 스레드 배정 (RIO 완료 큐 분산)
-        sessionDelegate.SetThreadId(*session, static_cast<ThreadIdType>(i % numOfWorkerThread));
+        sessionAccess.SetThreadId(*session, static_cast<ThreadIdType>(i % numOfWorkerThread));
         // → 세션 0,N,2N,... → threadId=0
         // → 세션 1,N+1,2N+1,... → threadId=1
 
@@ -156,8 +156,8 @@ bool RUDPSessionManager::ReleaseSession(SessionIdType sessionId);
 
 ## 5. 함수 설명
 
-#### `RUDPSessionManager(unsigned short inMaxSessionSize, MultiSocketRUDPCore& inCore, ISessionDelegate& inSessionDelegate)`
-- 최대 세션 수, 코어, 세션 delegate를 받아 세션 풀 관리자를 구성한다.
+#### `RUDPSessionManager(unsigned short inMaxSessionSize, MultiSocketRUDPCore& inCore, ISessionLifecycleAccess& inSessionAccess)`
+- 최대 세션 수, 코어, 세션 접근 인터페이스를 받아 세션 풀 관리자를 구성한다.
 - 세션 풀 크기와 의존성이 생성 시점에 확정되어야 하므로 필수 인자가 있는 생성자로 문서화한다.
 
 #### `bool Initialize(BYTE inNumOfWorkerThreads, SessionFactoryFunc&& factory)`

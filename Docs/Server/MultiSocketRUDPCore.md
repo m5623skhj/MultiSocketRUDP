@@ -72,11 +72,11 @@ using SessionFactoryFunc = std::function<RUDPSession*(MultiSocketRUDPCore&)>;
    ├─ WSAStartup(MAKEWORD(2,2))
    └─ RUDPSession::SetMaximumPacketHoldingQueueSize(maxHoldingPacketQueueSize)
 
-4. sessionManager = make_unique<RUDPSessionManager>(numOfSockets, *this, sessionDelegate)
+4. sessionManager = make_unique<RUDPSessionManager>(numOfSockets, *this, sessionAccess)
 5. sessionManager->Initialize(numOfWorkerThread, move(factoryFunc))
    └─ for i in 0..numOfSockets:
         session = sessionFactory(core)      ← 세션 매니저가 팩토리 호출
-        RUDPSessionFunctionDelegate::IsOwnedByCore(*session, core)
+        ISessionLifecycleAccess::IsOwnedByCore(*session, core)
                                             ← 소유 Core 불일치 시 초기화 중단
         SetSessionId(session, i)
         SetThreadId(session, i % N)          ← RIO 완료 큐 분산
@@ -84,7 +84,7 @@ using SessionFactoryFunc = std::function<RUDPSession*(MultiSocketRUDPCore&)>;
         unusedSessionIdList.push_back(i)
 
 6. InitRIO()
-   ├─ rioManager = make_unique<RIOManager>(sessionDelegate)
+   ├─ rioManager = make_unique<RIOManager>(sessionAccess)
    ├─ ioHandler = make_unique<RUDPIOHandler>(*this, *rioManager, ...)
    └─ rioManager->Initialize(numOfSockets, numOfWorkerThread)
         └─ LoadRIOFunctionTable() (WSAIoctl WSAID_MULTIPLE_RIO)
@@ -112,7 +112,7 @@ using SessionFactoryFunc = std::function<RUDPSession*(MultiSocketRUDPCore&)>;
    │
    ├─ Sleep(1000)    ← 모든 스레드 안정화 대기
    │
-   └─ sessionBroker = make_unique<RUDPSessionBroker>(*this, sessionDelegate, ...)
+   └─ sessionBroker = make_unique<RUDPSessionBroker>(*this, sessionAccess, ...)
       sessionBroker->Start(sessionBrokerPort, coreServerIp)
       └─ TCP 소켓 bind + listen + accept 스레드 시작
          TLS 워커 스레드 4개 시작
@@ -457,7 +457,7 @@ CONNECT_RESULT_CODE MultiSocketRUDPCore::InitReserveSession(OUT RUDPSession& ses
 3. rioManager->InitializeSessionRIO(session, session.GetThreadId())
    ├─ recvCQ = rioCompletionQueues[threadId]
    ├─ sendCQ = rioCompletionQueues[threadId]   (동일 큐 사용)
-   └─ sessionDelegate.InitializeSessionRIO(session, rioFunctionTable, recvCQ, sendCQ)
+   └─ sessionAccess.InitializeSessionRIO(session, rioFunctionTable, recvCQ, sendCQ)
         └─ session.InitializeRIO(...)
              ├─ SessionRecvContext::Initialize()
              │    └─ 8개 RecvBufferSlot 각각에 data/local/remote buffer 등록
@@ -595,7 +595,7 @@ MultiSocketRUDPCore
  ├── unique_ptr<RUDPSessionBroker>        ← TLS 세션 발급
  ├── unique_ptr<RUDPThreadManager>        ← jthread 그룹 관리
  │
- ├── RUDPSessionFunctionDelegate          ← ISessionDelegate 구현체
+ ├── RUDPSessionAccess                  ← 역할별 세션 접근 인터페이스 구현체
  │    └─ RUDPSession private 멤버에 접근하는 브릿지
  │
  ├── CTLSMemoryPool<IOContext>            ← Send IOContext TLS 풀
@@ -609,6 +609,20 @@ MultiSocketRUDPCore
  │    └── HANDLE wakeEventHandle
  └── list<SessionReleaseRequest> releaseRequests
 ```
+
+### 역할별 세션 접근 권한
+
+Core는 [RUDPSessionAccess](../../MultiSocketRUDP/MultiSocketRUDPServer/RUDPSessionAccess.h) 한 개를 소유한다. 각 구성 요소는 생성 시 필요한 인터페이스의 참조만 받아 `sessionAccess`에 보관한다. 인터페이스의 비공개 함수는 해당 호출자만 사용할 수 있다.
+
+| 호출자 | 인터페이스 | 허용 범위 |
+|---|---|---|
+| `RIOManager` | `ISessionRIOInitAccess` | 세션 RIO 초기화 |
+| `RUDPSessionManager` | `ISessionLifecycleAccess` | 소유 Core 검사, 풀 초기화, 하트비트와 예약 만료 |
+| `RUDPPacketProcessor` | `ISessionPacketProcessingAccess` | 연결과 패킷 처리, 복호화 정보 조회 |
+| `RUDPIOHandler` | `ISessionSendRecvAccess` | 송수신 큐와 버퍼, 소켓, IO 완료 카운터 |
+| `RUDPSessionBroker` | `ISessionReservationAccess` | 예약 취소, 암호화 정보 설정, 응답 정보 조회 |
+
+소유권 검사와 IO 완료 카운터 갱신은 정적 함수로 실제 세션에 적용한다. `IOCompleted()`는 완료 처리를 시작한 뒤 범위 종료 시 카운터를 복원한다. 이전 세대의 IO나 실패 응답으로 일찍 반환해도 같은 정리 경로를 따른다.
 
 ### 역할별 Core 접근 권한
 

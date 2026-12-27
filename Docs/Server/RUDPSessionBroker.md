@@ -9,7 +9,7 @@
 ```cpp
 RUDPSessionBroker(
     MultiSocketRUDPCore& inCore,
-    ISessionDelegate& inSessionDelegate,
+    ISessionReservationAccess& inSessionAccess,
     TLSHelper::ServerCertificateConfig inServerCertificateConfig);
 ```
 
@@ -49,7 +49,7 @@ void HandleClientConnection(SOCKET clientSocket, const std::string& rudpSessionI
 4. `ReceiveProtocolVersion(clientSocket, RUDP_PROTOCOL_VERSION, stopToken)`
 5. `ReserveSession(sendBuffer, rudpSessionIP)`
 6. `SendSessionInfoToClient(clientSocket, localTlsHelper, sendBuffer)`
-7. 전송 실패 시 `sessionDelegate.AbortReservedSession(*session)`
+7. 전송 실패 시 `sessionAccess.AbortReservedSession(*session)`
 
 버전은 TLS 레코드 안의 4바이트 big-endian 값이며 현재 상수는 `2`다. 누락·불일치·5초 deadline 초과·중지 요청이면 세션을 예약하기 전에 연결을 종료한다.
 

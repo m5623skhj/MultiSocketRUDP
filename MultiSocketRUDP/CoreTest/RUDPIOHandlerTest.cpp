@@ -9,7 +9,7 @@
 #include "SendPacketInfo.h"
 #include "RetransmissionScheduler.h"
 #include "MockRIOManager.h"
-#include "MockSessionDelegate.h"
+#include "MockSessionAccess.h"
 #include "RUDPSessionTestAccess.h"
 #ifndef LOG_ERROR
 #define LOG_ERROR(...) ((void)0)
@@ -39,7 +39,7 @@ public:
 //
 // 의존성:
 //   MockRIOManager      - RIOReceiveEx / RIOSendEx 반환값 제어
-//   MockSessionDelegate - 소켓, RecvContext, SendContext 등 제어
+//   MockSessionAccess - 소켓, RecvContext, SendContext 등 제어
 //   CTLSMemoryPool<IOContext> - IOContext 풀 (OP_SEND 테스트에서 직접 사용)
 //   retransmissionSchedulers - 재전송 스케줄러 (threadId 0 전용)
 // ============================================================
@@ -59,7 +59,7 @@ protected:
         handler = std::make_unique<RUDPIOHandler>(
             coreStub,
             mockRIO,
-            mockDelegate,
+            mockAccess,
             contextPool,
             retransmissionSchedulers,
             MAX_HOLDING_SIZE,
@@ -90,7 +90,7 @@ protected:
 
     // ── 의존성 ──────────────────────────────────────────────
     MockRIOManager      mockRIO;
-    MockSessionDelegate mockDelegate;
+    MockSessionAccess mockAccess;
     CTLSMemoryPool<IOContext> contextPool{ 8, false };
 
     std::vector<std::unique_ptr<RetransmissionScheduler>> retransmissionSchedulers;
@@ -105,12 +105,12 @@ protected:
     // DoRecv 가 RIOReceiveEx 까지 도달할 수 있도록 context 와 소켓을 준비
     void SetupValidRecvContext()
     {
-        mockDelegate.recvBufferContextReturn = std::make_shared<IOContext>();
-		mockDelegate.recvBufferContextReturn->InitContext(session.GetSessionId(), RIO_OPERATION_TYPE::OP_RECV);
-		mockDelegate.recvBufferContextReturn->session = &session;
-		mockDelegate.recvBufferContextReturn->ownerRecvBuffer = &mockDelegate.dummyRecvBuffer;
-        mockDelegate.dummyRecvBuffer.ReleaseRecvContext(mockDelegate.recvBufferContextReturn.get());
-        mockDelegate.getSocketReturn = SOCKET(1);
+        mockAccess.recvBufferContextReturn = std::make_shared<IOContext>();
+		mockAccess.recvBufferContextReturn->InitContext(session.GetSessionId(), RIO_OPERATION_TYPE::OP_RECV);
+		mockAccess.recvBufferContextReturn->session = &session;
+		mockAccess.recvBufferContextReturn->ownerRecvBuffer = &mockAccess.dummyRecvBuffer;
+        mockAccess.dummyRecvBuffer.ReleaseRecvContext(mockAccess.recvBufferContextReturn.get());
+        mockAccess.getSocketReturn = SOCKET(1);
     }
 
     // IOCompleted OP_SEND 테스트에서 사용할 context 를 pool 에서 할당
@@ -152,10 +152,10 @@ protected:
 
 	void SetupValidSendPath()
 	{
-		mockDelegate.isNothingToSendReturn = false;
-		mockDelegate.getSocketReturn = static_cast<SOCKET>(1);
-		mockDelegate.sendBufferIdReturn = reinterpret_cast<RIO_BUFFERID>(2);
-		mockDelegate.sendRIORQReturn = reinterpret_cast<RIO_RQ>(3);
+		mockAccess.isNothingToSendReturn = false;
+		mockAccess.getSocketReturn = static_cast<SOCKET>(1);
+		mockAccess.sendBufferIdReturn = reinterpret_cast<RIO_BUFFERID>(2);
+		mockAccess.sendRIORQReturn = reinterpret_cast<RIO_RQ>(3);
 		mockRIO.rioSendExReturn = true;
 	}
 
@@ -181,12 +181,12 @@ TEST_F(RUDPIOHandlerTest, Handler_CreateAndDestroy_NoCrash)
     localSchedulers.push_back(std::move(scheduler));
 
     MockRIOManager      localRIO;
-    MockSessionDelegate localDelegate;
+    MockSessionAccess localAccess;
     CTLSMemoryPool<IOContext> localPool{ 2, false };
 
     EXPECT_NO_THROW({
         RUDPIOHandler localHandler(
-            coreStub, localRIO, localDelegate, localPool,
+            coreStub, localRIO, localAccess, localPool,
             localSchedulers,
             MAX_HOLDING_SIZE, RETRANSMIT_MS);
         });
@@ -300,7 +300,7 @@ TEST_F(RUDPIOHandlerTest, IOCompleted_NullContext_NeverTouchesMocks)
 
     EXPECT_EQ(mockRIO.rioReceiveExCallCount, 0);
     EXPECT_EQ(mockRIO.rioSendExCallCount, 0);
-    EXPECT_EQ(mockDelegate.onRecvPacketCount, 0);
+    EXPECT_EQ(mockAccess.onRecvPacketCount, 0);
 }
 
 TEST_F(RUDPIOHandlerTest, IOCompleted_RecvContextWithNullSessionReturnsFalse)
@@ -366,10 +366,30 @@ TEST_F(RUDPIOHandlerTest, IOCompleted_OpError_NeverCallsRIO)
 //   테스트 코드에서 ctx 를 별도로 Free 하면 double-free 가 된다.
 // ============================================================
 
+TEST_F(RUDPIOHandlerTest, IOCompleted_BlocksSessionFinalizationUntilSendDispatchReturns)
+{
+    IOContext* context = AllocSendContext();
+    context->ownerSessionId = session.GetSessionId();
+    context->ownerSessionGeneration = session.GetSessionGeneration();
+    mockAccess.isNothingToSendReturn = false;
+    bool dispatchObserved = false;
+    mockAccess.afterQueueSizeRead = [&]()
+    {
+        dispatchObserved = true;
+        EXPECT_FALSE(RUDPSessionBehaviorAccess::CanFinalizeIO(session));
+        mockAccess.isNothingToSendReturn = true;
+    };
+
+    ASSERT_TRUE(RUDPSessionBehaviorAccess::CanFinalizeIO(session));
+    EXPECT_TRUE(handler->IOCompleted(context, 0, THREAD_ID));
+    EXPECT_TRUE(dispatchObserved);
+    EXPECT_TRUE(RUDPSessionBehaviorAccess::CanFinalizeIO(session));
+}
+
 TEST_F(RUDPIOHandlerTest, IOCompleted_OpSend_NothingToSend_ReturnsTrue)
 {
     IOContext* ctx = AllocSendContext();
-    mockDelegate.isNothingToSendReturn = true;
+    mockAccess.isNothingToSendReturn = true;
 
     // ctx 는 SendIOCompleted 내부에서 해제된다 — 이후 접근 금지
     EXPECT_TRUE(handler->IOCompleted(ctx, 0, THREAD_ID));
@@ -378,7 +398,7 @@ TEST_F(RUDPIOHandlerTest, IOCompleted_OpSend_NothingToSend_ReturnsTrue)
 TEST_F(RUDPIOHandlerTest, IOCompleted_OpSend_NothingToSend_RioSendExNotCalled)
 {
     IOContext* ctx = AllocSendContext();
-    mockDelegate.isNothingToSendReturn = true;
+    mockAccess.isNothingToSendReturn = true;
     mockRIO.rioSendExCallCount = 0;
 
     std::ignore = handler->IOCompleted(ctx, 0, THREAD_ID);
@@ -392,9 +412,9 @@ TEST_F(RUDPIOHandlerTest, IOCompleted_OpSend_NothingToSend_RioSendExNotCalled)
 TEST_F(RUDPIOHandlerTest, IOCompleted_OpSend_EmptyQueue_ReturnsTrue)
 {
     IOContext* ctx = AllocSendContext();
-    mockDelegate.isNothingToSendReturn = false;
-    mockDelegate.sendPacketInfoQueueSizeRet = 0;
-    mockDelegate.reservedSendReturn = nullptr;
+    mockAccess.isNothingToSendReturn = false;
+    mockAccess.sendPacketInfoQueueSizeRet = 0;
+    mockAccess.reservedSendReturn = nullptr;
 
     EXPECT_TRUE(handler->IOCompleted(ctx, 0, THREAD_ID));
     EXPECT_EQ(mockRIO.rioSendExCallCount, 0);
@@ -403,7 +423,7 @@ TEST_F(RUDPIOHandlerTest, IOCompleted_OpSend_EmptyQueue_ReturnsTrue)
 // IOCompleted OP_SEND 연속 호출 — 각 호출마다 context 를 pool 에서 별도로 할당
 TEST_F(RUDPIOHandlerTest, IOCompleted_OpSend_MultipleCalls_AllReturnTrue)
 {
-    mockDelegate.isNothingToSendReturn = true;
+    mockAccess.isNothingToSendReturn = true;
 
     for (int i = 0; i < 3; ++i)
     {
@@ -423,7 +443,7 @@ TEST_F(RUDPIOHandlerTest, IOCompleted_OpSend_MultipleCalls_AllReturnTrue)
 
 TEST_F(RUDPIOHandlerTest, DoRecv_NoFreeRecvContext_PostsNothingAndReturnsTrue)
 {
-    mockDelegate.getSocketReturn = SOCKET(1);
+    mockAccess.getSocketReturn = SOCKET(1);
     mockRIO.rioReceiveExCallCount = 0;
 
     EXPECT_TRUE(handler->DoRecv(session));
@@ -436,16 +456,16 @@ TEST_F(RUDPIOHandlerTest, DoRecv_NoFreeRecvContext_PostsNothingAndReturnsTrue)
 
 TEST_F(RUDPIOHandlerTest, DoRecv_InvalidSocket_ReturnsFalse)
 {
-    mockDelegate.recvBufferContextReturn = std::make_shared<IOContext>();
-    mockDelegate.getSocketReturn = INVALID_SOCKET;
+    mockAccess.recvBufferContextReturn = std::make_shared<IOContext>();
+    mockAccess.getSocketReturn = INVALID_SOCKET;
 
     EXPECT_FALSE(handler->DoRecv(session));
 }
 
 TEST_F(RUDPIOHandlerTest, DoRecv_InvalidSocket_NeverCallsRIOReceiveEx)
 {
-    mockDelegate.recvBufferContextReturn = std::make_shared<IOContext>();
-    mockDelegate.getSocketReturn = INVALID_SOCKET;
+    mockAccess.recvBufferContextReturn = std::make_shared<IOContext>();
+    mockAccess.getSocketReturn = INVALID_SOCKET;
     mockRIO.rioReceiveExCallCount = 0;
 
     std::ignore = handler->DoRecv(session);
@@ -487,7 +507,7 @@ TEST_F(RUDPIOHandlerTest, DoRecv_ReleasingSessionDoesNotPostReceive)
 
     EXPECT_TRUE(handler->DoRecv(session));
     EXPECT_EQ(mockRIO.rioReceiveExCallCount, 0);
-    EXPECT_EQ(mockDelegate.dummyRecvBuffer.outstandingRecvIo.load(), 0u);
+    EXPECT_EQ(mockAccess.dummyRecvBuffer.outstandingRecvIo.load(), 0u);
 }
 
 // ------------------------------------------------------------
@@ -499,7 +519,7 @@ TEST_F(RUDPIOHandlerTest, DoRecv_RIOReceiveExFails_RollsBackOutstandingCount)
     mockRIO.rioReceiveExReturn = false;
 
     EXPECT_FALSE(handler->DoRecv(session));
-    EXPECT_EQ(mockDelegate.dummyRecvBuffer.outstandingRecvIo.load(), 0u);
+    EXPECT_EQ(mockAccess.dummyRecvBuffer.outstandingRecvIo.load(), 0u);
 }
 
 // ============================================================
@@ -534,8 +554,8 @@ TEST_F(RUDPIOHandlerTest, DoRecv_Success_CapturesGenerationAndTracksOutstandingR
     mockRIO.rioReceiveExReturn = true;
 
     ASSERT_TRUE(handler->DoRecv(session));
-    EXPECT_EQ(mockDelegate.recvBufferContextReturn->ownerSessionGeneration, session.GetSessionGeneration());
-    EXPECT_EQ(mockDelegate.dummyRecvBuffer.outstandingRecvIo.load(), 1u);
+    EXPECT_EQ(mockAccess.recvBufferContextReturn->ownerSessionGeneration, session.GetSessionGeneration());
+    EXPECT_EQ(mockAccess.dummyRecvBuffer.outstandingRecvIo.load(), 1u);
 }
 
 TEST_F(RUDPIOHandlerTest, IOCompleted_QueuesReceiveOnInjectedCoreAndRepostsSlot)
@@ -544,8 +564,8 @@ TEST_F(RUDPIOHandlerTest, IOCompleted_QueuesReceiveOnInjectedCoreAndRepostsSlot)
     auto cleanup = Util::MakeScopeExit([this] { MultiSocketRUDPCoreTestAccess::CleanupSessionRelease(coreStub); });
     SetupValidRecvContext();
     mockRIO.rioReceiveExReturn = true;
-    auto& recvBuffer = mockDelegate.dummyRecvBuffer;
-    IOContext* context = mockDelegate.recvBufferContextReturn.get();
+    auto& recvBuffer = mockAccess.dummyRecvBuffer;
+    IOContext* context = mockAccess.recvBufferContextReturn.get();
     char frame[df_HEADER_SIZE]{};
     context->recvDataBuffer = frame;
 
@@ -571,12 +591,12 @@ TEST_F(RUDPIOHandlerTest, IOCompleted_RecvErrorReleasesSlotAndOutstandingCount)
 {
     SetupValidRecvContext();
     mockRIO.rioReceiveExReturn = true;
-    IOContext* context = mockDelegate.recvBufferContextReturn.get();
+    IOContext* context = mockAccess.recvBufferContextReturn.get();
     ASSERT_TRUE(handler->DoRecv(session));
 
     EXPECT_TRUE(handler->IOCompleted(context, 0, THREAD_ID, WSA_OPERATION_ABORTED));
-    EXPECT_EQ(mockDelegate.dummyRecvBuffer.outstandingRecvIo.load(), 0u);
-    EXPECT_EQ(mockDelegate.dummyRecvBuffer.AcquireFreeRecvContext(), context);
+    EXPECT_EQ(mockAccess.dummyRecvBuffer.outstandingRecvIo.load(), 0u);
+    EXPECT_EQ(mockAccess.dummyRecvBuffer.AcquireFreeRecvContext(), context);
     EXPECT_TRUE(RUDPSessionBehaviorAccess::CanFinalizeIO(session));
 }
 
@@ -587,12 +607,12 @@ TEST_F(RUDPIOHandlerTest, IOCompleted_StaleRecvCompletionOnlyReleasesOriginalRec
 {
     SetupValidRecvContext();
     mockRIO.rioReceiveExReturn = true;
-    IOContext* context = mockDelegate.recvBufferContextReturn.get();
+    IOContext* context = mockAccess.recvBufferContextReturn.get();
     ASSERT_TRUE(handler->DoRecv(session));
     ++context->ownerSessionGeneration;
 
     EXPECT_TRUE(handler->IOCompleted(context, 0, THREAD_ID));
-    EXPECT_EQ(mockDelegate.dummyRecvBuffer.outstandingRecvIo.load(), 0u);
+    EXPECT_EQ(mockAccess.dummyRecvBuffer.outstandingRecvIo.load(), 0u);
     EXPECT_EQ(mockRIO.rioReceiveExCallCount, 1);
     EXPECT_TRUE(RUDPSessionBehaviorAccess::CanFinalizeIO(session));
 }
@@ -605,10 +625,10 @@ TEST_F(RUDPIOHandlerTest, IOCompleted_StaleSendCompletionDoesNotChangeCurrentSen
     IOContext* context = AllocSendContext();
     context->ownerSessionId = session.GetSessionId();
     context->ownerSessionGeneration = session.GetSessionGeneration() + 1;
-    mockDelegate.dummyIOMode.store(IO_MODE::IO_SENDING);
+    mockAccess.dummyIOMode.store(IO_MODE::IO_SENDING);
 
     EXPECT_TRUE(handler->IOCompleted(context, 0, THREAD_ID));
-    EXPECT_EQ(mockDelegate.dummyIOMode.load(), IO_MODE::IO_SENDING);
+    EXPECT_EQ(mockAccess.dummyIOMode.load(), IO_MODE::IO_SENDING);
 }
 
 // ============================================================
@@ -624,8 +644,8 @@ TEST_F(RUDPIOHandlerTest, DoRecv_RepeatedSuccessfulCalls_CountAccumulates)
     for (int i = 0; i < 5; ++i)
     {
         EXPECT_TRUE(handler->DoRecv(session)) << "Failed on iteration " << i;
-        mockDelegate.dummyRecvBuffer.CompleteRecvIo();
-        mockDelegate.dummyRecvBuffer.ReleaseRecvContext(mockDelegate.recvBufferContextReturn.get());
+        mockAccess.dummyRecvBuffer.CompleteRecvIo();
+        mockAccess.dummyRecvBuffer.ReleaseRecvContext(mockAccess.recvBufferContextReturn.get());
     }
 
     EXPECT_EQ(mockRIO.rioReceiveExCallCount, 5);
@@ -651,14 +671,14 @@ TEST_F(RUDPIOHandlerTest, DoRecv_FailThenSuccess_ReturnsCorrectly)
 
 TEST_F(RUDPIOHandlerTest, DoSend_NothingToSend_ReturnsTrue)
 {
-    mockDelegate.isNothingToSendReturn = true;
+    mockAccess.isNothingToSendReturn = true;
 
     EXPECT_TRUE(handler->DoSend(session, THREAD_ID));
 }
 
 TEST_F(RUDPIOHandlerTest, DoSend_NothingToSend_NeverCallsRIOSendEx)
 {
-    mockDelegate.isNothingToSendReturn = true;
+    mockAccess.isNothingToSendReturn = true;
     mockRIO.rioSendExCallCount = 0;
 
     std::ignore = handler->DoSend(session, THREAD_ID);
@@ -670,7 +690,7 @@ TEST_F(RUDPIOHandlerTest, DoSend_NothingToSend_NeverCallsRIOSendEx)
 // 복구가 올바르게 동작하면 두 번째 호출에서도 CAS 가 성공해 true 를 반환해야 한다.
 TEST_F(RUDPIOHandlerTest, DoSend_NothingToSend_IOModeRestoredBetweenCalls)
 {
-    mockDelegate.isNothingToSendReturn = true;
+    mockAccess.isNothingToSendReturn = true;
 
     EXPECT_TRUE(handler->DoSend(session, THREAD_ID));
     EXPECT_TRUE(handler->DoSend(session, THREAD_ID));
@@ -686,7 +706,7 @@ TEST_F(RUDPIOHandlerTest, DoSend_NothingToSend_IOModeRestoredBetweenCalls)
 TEST_F(RUDPIOHandlerTest, DoSend_AlreadyInSendingMode_ReturnsTrueWithoutCallingRIO)
 {
     // IO_SENDING 상태를 직접 설정 → CAS(IO_NONE_SENDING → IO_SENDING) 실패
-    mockDelegate.dummyIOMode.store(IO_MODE::IO_SENDING, std::memory_order_relaxed);
+    mockAccess.dummyIOMode.store(IO_MODE::IO_SENDING, std::memory_order_relaxed);
     mockRIO.rioSendExCallCount = 0;
 
     EXPECT_TRUE(handler->DoSend(session, THREAD_ID));
@@ -697,8 +717,8 @@ TEST_F(RUDPIOHandlerTest, DoSend_AlreadyInSendingMode_ReturnsTrueWithoutCallingR
 TEST_F(RUDPIOHandlerTest, DoSend_AlreadyInSendingMode_NeverChecksNothingToSend)
 {
     // isNothingToSendReturn 을 false 로 해 두어도 CAS 실패로 즉시 break
-    mockDelegate.dummyIOMode.store(IO_MODE::IO_SENDING, std::memory_order_relaxed);
-    mockDelegate.isNothingToSendReturn = false;
+    mockAccess.dummyIOMode.store(IO_MODE::IO_SENDING, std::memory_order_relaxed);
+    mockAccess.isNothingToSendReturn = false;
 
     // RIOSendEx 가 호출되지 않으면 올바르게 break 한 것
     EXPECT_TRUE(handler->DoSend(session, THREAD_ID));
@@ -713,18 +733,18 @@ TEST_F(RUDPIOHandlerTest, DoSend_AlreadyInSendingMode_NeverChecksNothingToSend)
 
 TEST_F(RUDPIOHandlerTest, DoSend_EmptyQueue_ReturnsTrue)
 {
-    mockDelegate.isNothingToSendReturn = false;
-    mockDelegate.sendPacketInfoQueueSizeRet = 0;
-    mockDelegate.reservedSendReturn = nullptr;
+    mockAccess.isNothingToSendReturn = false;
+    mockAccess.sendPacketInfoQueueSizeRet = 0;
+    mockAccess.reservedSendReturn = nullptr;
 
     EXPECT_TRUE(handler->DoSend(session, THREAD_ID));
 }
 
 TEST_F(RUDPIOHandlerTest, DoSend_EmptyQueue_NeverCallsRIOSendEx)
 {
-    mockDelegate.isNothingToSendReturn = false;
-    mockDelegate.sendPacketInfoQueueSizeRet = 0;
-    mockDelegate.reservedSendReturn = nullptr;
+    mockAccess.isNothingToSendReturn = false;
+    mockAccess.sendPacketInfoQueueSizeRet = 0;
+    mockAccess.reservedSendReturn = nullptr;
     mockRIO.rioSendExCallCount = 0;
 
     std::ignore = handler->DoSend(session, THREAD_ID);
@@ -735,9 +755,9 @@ TEST_F(RUDPIOHandlerTest, DoSend_EmptyQueue_NeverCallsRIOSendEx)
 // 빈 큐 경로도 IO 모드를 복구하므로 반복 호출이 안전해야 한다
 TEST_F(RUDPIOHandlerTest, DoSend_EmptyQueue_RepeatedCalls_AllReturnTrue)
 {
-    mockDelegate.isNothingToSendReturn = false;
-    mockDelegate.sendPacketInfoQueueSizeRet = 0;
-    mockDelegate.reservedSendReturn = nullptr;
+    mockAccess.isNothingToSendReturn = false;
+    mockAccess.sendPacketInfoQueueSizeRet = 0;
+    mockAccess.reservedSendReturn = nullptr;
 
     for (int i = 0; i < 5; ++i)
     {
@@ -758,13 +778,13 @@ TEST_F(RUDPIOHandlerTest, DoSend_AlternatingPaths_NoCrash)
     {
         if (i % 2 == 0)
         {
-            mockDelegate.isNothingToSendReturn = true;
+            mockAccess.isNothingToSendReturn = true;
         }
         else
         {
-            mockDelegate.isNothingToSendReturn = false;
-            mockDelegate.sendPacketInfoQueueSizeRet = 0;
-            mockDelegate.reservedSendReturn = nullptr;
+            mockAccess.isNothingToSendReturn = false;
+            mockAccess.sendPacketInfoQueueSizeRet = 0;
+            mockAccess.reservedSendReturn = nullptr;
         }
 
         EXPECT_TRUE(handler->DoSend(session, THREAD_ID)) << "Failed on iteration " << i;
@@ -781,16 +801,16 @@ TEST_F(RUDPIOHandlerTest, DoSend_DataPacketBuildsStreamSchedulesRetransmissionAn
 	SetupValidSendPath();
 	SendPacketInfo* info = AllocSerializedSendPacketInfo(7);
 	ASSERT_NE(info, nullptr);
-	mockDelegate.queuedSendPacketInfos.push_back(info);
+	mockAccess.queuedSendPacketInfos.push_back(info);
 
 	ASSERT_TRUE(handler->DoSend(session, THREAD_ID));
 
 	EXPECT_EQ(mockRIO.rioSendExCallCount, 1);
-	EXPECT_EQ(mockRIO.lastSendRequestQueue, mockDelegate.sendRIORQReturn);
-	EXPECT_EQ(mockRIO.lastSendBufferId, mockDelegate.sendBufferIdReturn);
+	EXPECT_EQ(mockRIO.lastSendRequestQueue, mockAccess.sendRIORQReturn);
+	EXPECT_EQ(mockRIO.lastSendBufferId, mockAccess.sendBufferIdReturn);
 	EXPECT_EQ(mockRIO.lastSendLength, df_HEADER_SIZE + 1);
 	EXPECT_NE(mockRIO.lastSendRemoteAddress, nullptr);
-	EXPECT_EQ(mockDelegate.GetSendIOMode(session).load(), IO_MODE::IO_SENDING);
+	EXPECT_EQ(mockAccess.GetSendIOMode(session).load(), IO_MODE::IO_SENDING);
 	{
 		std::scoped_lock lock(retransmissionSchedulers[THREAD_ID]->lock);
 		ASSERT_EQ(retransmissionSchedulers[THREAD_ID]->heap.size(), 1u);
@@ -798,7 +818,7 @@ TEST_F(RUDPIOHandlerTest, DoSend_DataPacketBuildsStreamSchedulesRetransmissionAn
 	}
 
 	CompleteOutstandingSend();
-	EXPECT_EQ(mockDelegate.GetSendIOMode(session).load(), IO_MODE::IO_NONE_SENDING);
+	EXPECT_EQ(mockAccess.GetSendIOMode(session).load(), IO_MODE::IO_NONE_SENDING);
 }
 
 TEST_F(RUDPIOHandlerTest, DoSend_SplitsBatchAtWireLimitAndSendsReservedFrameOnCompletion)
@@ -811,47 +831,47 @@ TEST_F(RUDPIOHandlerTest, DoSend_SplitsBatchAtWireLimitAndSendsReservedFrameOnCo
 		std::string body(MAX_WIRE_PACKET_SIZE - df_HEADER_SIZE, static_cast<char>(sequence));
 		info->buffer->WriteBuffer(body.data(), static_cast<int>(body.size()));
 		PacketCryptoHelper::SetHeader(*info->buffer);
-		mockDelegate.queuedSendPacketInfos.push_back(info);
+		mockAccess.queuedSendPacketInfos.push_back(info);
 	}
 
 	ASSERT_TRUE(handler->DoSend(session, THREAD_ID));
 	EXPECT_EQ(mockRIO.rioSendExCallCount, 1);
 	EXPECT_EQ(mockRIO.lastSendLength, MAX_WIRE_PACKET_SIZE);
-	ASSERT_NE(mockDelegate.reservedSendReturn, nullptr);
-	EXPECT_EQ(mockDelegate.reservedSendReturn->sendPacketSequence, 2);
-	EXPECT_FALSE(mockDelegate.IsNothingToSend(session));
+	ASSERT_NE(mockAccess.reservedSendReturn, nullptr);
+	EXPECT_EQ(mockAccess.reservedSendReturn->sendPacketSequence, 2);
+	EXPECT_FALSE(mockAccess.IsNothingToSend(session));
 	// Completing the first RIO write immediately posts the reserved frame.
 	auto* firstContext = static_cast<IOContext*>(mockRIO.lastSendRequestContext);
 	mockRIO.lastSendRequestContext = nullptr;
 	ASSERT_TRUE(handler->IOCompleted(firstContext, 0, THREAD_ID));
 	EXPECT_EQ(mockRIO.rioSendExCallCount, 2);
 	EXPECT_EQ(mockRIO.lastSendLength, MAX_WIRE_PACKET_SIZE);
-	EXPECT_EQ(mockDelegate.reservedSendReturn, nullptr);
-	EXPECT_TRUE(mockDelegate.queuedSendPacketInfos.empty());
+	EXPECT_EQ(mockAccess.reservedSendReturn, nullptr);
+	EXPECT_TRUE(mockAccess.queuedSendPacketInfos.empty());
 	CompleteOutstandingSend();
-	EXPECT_TRUE(mockDelegate.IsNothingToSend(session));
+	EXPECT_TRUE(mockAccess.IsNothingToSend(session));
 }
 
 TEST_F(RUDPIOHandlerTest, DoSend_ErasedPacketDoesNotPostStaleBufferContents)
 {
 	SetupValidSendPath();
-	memset(mockDelegate.dummySendBuffer, 0x5A, sizeof(mockDelegate.dummySendBuffer));
+	memset(mockAccess.dummySendBuffer, 0x5A, sizeof(mockAccess.dummySendBuffer));
 	SendPacketInfo* erased = AllocSerializedSendPacketInfo(9);
 	ASSERT_NE(erased, nullptr);
 	erased->AddRefCount();
 	std::unique_ptr<SendPacketInfo, decltype(&SendPacketInfo::Free)> retained(erased, &SendPacketInfo::Free);
-	mockDelegate.queuedSendPacketInfos.push_back(erased);
+	mockAccess.queuedSendPacketInfos.push_back(erased);
 	// Model an ACK arriving after retransmission was queued, before stream assembly.
 	erased->isErasedPacketInfo.store(true, std::memory_order_release);
 
 	EXPECT_TRUE(handler->DoSend(session, THREAD_ID));
 	EXPECT_EQ(mockRIO.rioSendExCallCount, 0);
 	EXPECT_EQ(mockRIO.lastSendLength, 0u);
-	EXPECT_EQ(mockDelegate.GetSendIOMode(session).load(), IO_MODE::IO_NONE_SENDING);
-	EXPECT_TRUE(mockDelegate.queuedSendPacketInfos.empty());
+	EXPECT_EQ(mockAccess.GetSendIOMode(session).load(), IO_MODE::IO_NONE_SENDING);
+	EXPECT_TRUE(mockAccess.queuedSendPacketInfos.empty());
 	EXPECT_TRUE(retransmissionSchedulers[THREAD_ID]->heap.empty());
 	EXPECT_EQ(erased->refCount.load(), 1);
-	EXPECT_EQ(mockDelegate.dummySendBuffer[0], 0x5A);
+	EXPECT_EQ(mockAccess.dummySendBuffer[0], 0x5A);
 	if (mockRIO.lastSendRequestContext != nullptr)
 	{
 		CompleteOutstandingSend();
@@ -866,13 +886,13 @@ TEST_F(RUDPIOHandlerTest, DoSend_ErasedPacketLeavesNoGapOrTrailingBytesInPostedS
 		SCOPED_TRACE(erasedIndex);
 		SetupValidSendPath();
 		mockRIO.ResetCounts();
-		memset(mockDelegate.dummySendBuffer, 0x5A, sizeof(mockDelegate.dummySendBuffer));
+		memset(mockAccess.dummySendBuffer, 0x5A, sizeof(mockAccess.dummySendBuffer));
 		std::vector<char> expected;
 		for (int index = 0; index < 3; ++index)
 		{
 			SendPacketInfo* info = AllocSerializedSendPacketInfo(20 + erasedIndex * 3 + index);
 			ASSERT_NE(info, nullptr);
-			mockDelegate.queuedSendPacketInfos.push_back(info);
+			mockAccess.queuedSendPacketInfos.push_back(info);
 			if (index == erasedIndex)
 			{
 				info->isErasedPacketInfo.store(true, std::memory_order_release);
@@ -888,10 +908,10 @@ TEST_F(RUDPIOHandlerTest, DoSend_ErasedPacketLeavesNoGapOrTrailingBytesInPostedS
 		ASSERT_TRUE(handler->DoSend(session, THREAD_ID));
 		EXPECT_EQ(mockRIO.rioSendExCallCount, 1);
 		EXPECT_EQ(mockRIO.lastSendLength, expected.size());
-		EXPECT_EQ(memcmp(mockDelegate.dummySendBuffer, expected.data(), expected.size()), 0);
-		EXPECT_EQ(mockDelegate.dummySendBuffer[expected.size()], 0x5A);
+		EXPECT_EQ(memcmp(mockAccess.dummySendBuffer, expected.data(), expected.size()), 0);
+		EXPECT_EQ(mockAccess.dummySendBuffer[expected.size()], 0x5A);
 		EXPECT_EQ(retransmissionSchedulers[THREAD_ID]->heap.size(), scheduledBefore + 2);
-		EXPECT_TRUE(mockDelegate.queuedSendPacketInfos.empty());
+		EXPECT_TRUE(mockAccess.queuedSendPacketInfos.empty());
 		CompleteOutstandingSend();
 	}
 }
@@ -904,10 +924,36 @@ TEST_F(RUDPIOHandlerTest, DoSend_UnreliablePacketPostsWithoutRetransmissionSched
 	SetupValidSendPath();
 	auto* info = AllocSerializedSendPacketInfo(1);
 	info->isUnreliable = true;
-	mockDelegate.queuedSendPacketInfos.push_back(info);
+	mockAccess.queuedSendPacketInfos.push_back(info);
 	ASSERT_TRUE(handler->DoSend(session, THREAD_ID));
 	EXPECT_EQ(mockRIO.lastSendLength, df_HEADER_SIZE + 1);
 	EXPECT_TRUE(retransmissionSchedulers[THREAD_ID]->heap.empty());
+	CompleteOutstandingSend();
+}
+
+TEST_F(RUDPIOHandlerTest, DoSend_CopiesClientAddressIntoPendingRIOContext)
+{
+	SetupValidSendPath();
+	sockaddr_in address{};
+	address.sin_family = AF_INET;
+	address.sin_port = htons(12345);
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	RUDPSessionBehaviorAccess::SetClientAddress(session, address);
+	auto* info = AllocSerializedSendPacketInfo(1);
+	info->isUnreliable = true;
+	mockAccess.queuedSendPacketInfos.push_back(info);
+
+	ASSERT_TRUE(handler->DoSend(session, THREAD_ID));
+	auto* context = static_cast<IOContext*>(mockRIO.lastSendRequestContext);
+	ASSERT_NE(context, nullptr);
+	EXPECT_EQ(mockRIO.lastSendRemoteAddress, &context->clientAddrRIOBuffer);
+	EXPECT_EQ(context->clientAddrRIOBuffer.Length, sizeof(SOCKADDR_INET));
+	RUDPSessionBehaviorAccess::SetClientAddress(session, {});
+	SOCKADDR_INET posted{};
+	memcpy(&posted, context->clientAddrBuffer, sizeof(posted));
+	EXPECT_EQ(posted.Ipv4.sin_family, address.sin_family);
+	EXPECT_EQ(posted.Ipv4.sin_port, address.sin_port);
+	EXPECT_EQ(posted.Ipv4.sin_addr.s_addr, address.sin_addr.s_addr);
 	CompleteOutstandingSend();
 }
 
@@ -916,9 +962,9 @@ TEST_F(RUDPIOHandlerTest, DoSend_RechecksQueueWhenReservedReplacementProducesEmp
 	SetupValidSendPath();
 	auto* reserved = AllocSerializedSendPacketInfo(1);
 	reserved->isUnreliable = true;
-	mockDelegate.reservedSendReturn = reserved;
+	mockAccess.reservedSendReturn = reserved;
 	bool replaced = false;
-	mockDelegate.afterQueueSizeRead = [&]()
+	mockAccess.afterQueueSizeRead = [&]()
 	{
 		if (replaced)
 		{
@@ -927,28 +973,28 @@ TEST_F(RUDPIOHandlerTest, DoSend_RechecksQueueWhenReservedReplacementProducesEmp
 
 		replaced = true;
 		// Capacity one: replace the reserved packet after count=0 was captured.
-		SendPacketInfo::Free(mockDelegate.reservedSendReturn);
-		mockDelegate.reservedSendReturn = nullptr;
+		SendPacketInfo::Free(mockAccess.reservedSendReturn);
+		mockAccess.reservedSendReturn = nullptr;
 		auto* incoming = AllocSerializedSendPacketInfo(2);
 		incoming->isUnreliable = true;
-		mockDelegate.queuedSendPacketInfos.push_back(incoming);
+		mockAccess.queuedSendPacketInfos.push_back(incoming);
 		EXPECT_TRUE(handler->DoSend(session, THREAD_ID));
 		EXPECT_EQ(mockRIO.rioSendExCallCount, 0);
 	};
 
 	EXPECT_TRUE(handler->DoSend(session, THREAD_ID));
 	EXPECT_EQ(mockRIO.rioSendExCallCount, 1);
-	EXPECT_TRUE(mockDelegate.queuedSendPacketInfos.empty());
+	EXPECT_TRUE(mockAccess.queuedSendPacketInfos.empty());
 	EXPECT_TRUE(retransmissionSchedulers[THREAD_ID]->heap.empty());
 	if (mockRIO.lastSendRequestContext != nullptr)
 	{
 		CompleteOutstandingSend();
 	}
 
-	while (not mockDelegate.queuedSendPacketInfos.empty())
+	while (not mockAccess.queuedSendPacketInfos.empty())
 	{
-		SendPacketInfo::Free(mockDelegate.queuedSendPacketInfos.front());
-		mockDelegate.queuedSendPacketInfos.pop_front();
+		SendPacketInfo::Free(mockAccess.queuedSendPacketInfos.front());
+		mockAccess.queuedSendPacketInfos.pop_front();
 	}
 }
 
@@ -958,8 +1004,8 @@ TEST_F(RUDPIOHandlerTest, DoSend_SameSequenceInDifferentChannelsIsNotDeduplicate
 	auto* reliable = AllocSerializedSendPacketInfo(1);
 	auto* unreliable = AllocSerializedSendPacketInfo(1);
 	unreliable->isUnreliable = true;
-	mockDelegate.queuedSendPacketInfos.push_back(reliable);
-	mockDelegate.queuedSendPacketInfos.push_back(unreliable);
+	mockAccess.queuedSendPacketInfos.push_back(reliable);
+	mockAccess.queuedSendPacketInfos.push_back(unreliable);
 	ASSERT_TRUE(handler->DoSend(session, THREAD_ID));
 	EXPECT_EQ(mockRIO.lastSendLength, 2 * (df_HEADER_SIZE + 1));
 	EXPECT_EQ(retransmissionSchedulers[THREAD_ID]->heap.size(), 1u);
@@ -971,7 +1017,7 @@ TEST_F(RUDPIOHandlerTest, DoSend_ReplyPacketPostsWithoutRetransmissionSchedule)
 	SetupValidSendPath();
 	SendPacketInfo* info = AllocSerializedSendPacketInfo(8, true);
 	ASSERT_NE(info, nullptr);
-	mockDelegate.queuedSendPacketInfos.push_back(info);
+	mockAccess.queuedSendPacketInfos.push_back(info);
 
 	ASSERT_TRUE(handler->DoSend(session, THREAD_ID));
 	EXPECT_EQ(mockRIO.rioSendExCallCount, 1);
@@ -991,11 +1037,11 @@ TEST_F(RUDPIOHandlerTest, DoSend_ZeroLengthPacketFailsAndRestoresIOMode)
 	SetupValidSendPath();
 	SendPacketInfo* info = AllocSendPacketInfo(11);
 	ASSERT_NE(info, nullptr);
-	mockDelegate.queuedSendPacketInfos.push_back(info);
+	mockAccess.queuedSendPacketInfos.push_back(info);
 
 	EXPECT_FALSE(handler->DoSend(session, THREAD_ID));
 	EXPECT_EQ(mockRIO.rioSendExCallCount, 0);
-	EXPECT_EQ(mockDelegate.GetSendIOMode(session).load(), IO_MODE::IO_NONE_SENDING);
+	EXPECT_EQ(mockAccess.GetSendIOMode(session).load(), IO_MODE::IO_NONE_SENDING);
 }
 
 // ------------------------------------------------------------
@@ -1007,12 +1053,12 @@ TEST_F(RUDPIOHandlerTest, DoSend_AddressBufferRegistrationFailureRollsBackContex
 	mockRIO.registerRIOBufferReturn = RIO_INVALID_BUFFERID;
 	SendPacketInfo* info = AllocSerializedSendPacketInfo(12);
 	ASSERT_NE(info, nullptr);
-	mockDelegate.queuedSendPacketInfos.push_back(info);
+	mockAccess.queuedSendPacketInfos.push_back(info);
 
 	EXPECT_FALSE(handler->DoSend(session, THREAD_ID));
 	EXPECT_EQ(mockRIO.registerRIOBufferCallCount, 1);
 	EXPECT_EQ(mockRIO.rioSendExCallCount, 0);
-	EXPECT_EQ(mockDelegate.GetSendIOMode(session).load(), IO_MODE::IO_NONE_SENDING);
+	EXPECT_EQ(mockAccess.GetSendIOMode(session).load(), IO_MODE::IO_NONE_SENDING);
 }
 
 // ------------------------------------------------------------
@@ -1021,14 +1067,14 @@ TEST_F(RUDPIOHandlerTest, DoSend_AddressBufferRegistrationFailureRollsBackContex
 TEST_F(RUDPIOHandlerTest, DoSend_InvalidSocketRejectsPostAndRestoresIOMode)
 {
 	SetupValidSendPath();
-	mockDelegate.getSocketReturn = INVALID_SOCKET;
+	mockAccess.getSocketReturn = INVALID_SOCKET;
 	SendPacketInfo* info = AllocSerializedSendPacketInfo(13);
 	ASSERT_NE(info, nullptr);
-	mockDelegate.queuedSendPacketInfos.push_back(info);
+	mockAccess.queuedSendPacketInfos.push_back(info);
 
 	EXPECT_FALSE(handler->DoSend(session, THREAD_ID));
 	EXPECT_EQ(mockRIO.rioSendExCallCount, 0);
-	EXPECT_EQ(mockDelegate.GetSendIOMode(session).load(), IO_MODE::IO_NONE_SENDING);
+	EXPECT_EQ(mockAccess.GetSendIOMode(session).load(), IO_MODE::IO_NONE_SENDING);
 }
 
 TEST_F(RUDPIOHandlerTest, DoSend_RIOSendExFailureRestoresIOMode)
@@ -1037,9 +1083,9 @@ TEST_F(RUDPIOHandlerTest, DoSend_RIOSendExFailureRestoresIOMode)
 	mockRIO.rioSendExReturn = false;
 	SendPacketInfo* info = AllocSerializedSendPacketInfo(14);
 	ASSERT_NE(info, nullptr);
-	mockDelegate.queuedSendPacketInfos.push_back(info);
+	mockAccess.queuedSendPacketInfos.push_back(info);
 
 	EXPECT_FALSE(handler->DoSend(session, THREAD_ID));
 	EXPECT_EQ(mockRIO.rioSendExCallCount, 1);
-	EXPECT_EQ(mockDelegate.GetSendIOMode(session).load(), IO_MODE::IO_NONE_SENDING);
+	EXPECT_EQ(mockAccess.GetSendIOMode(session).load(), IO_MODE::IO_NONE_SENDING);
 }

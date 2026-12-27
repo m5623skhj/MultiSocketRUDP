@@ -117,7 +117,7 @@ public:
     const BCRYPT_KEY_HANDLE& GetSessionKeyHandle() const;
     unsigned char* GetKeyObjectBuffer() const;
 
-    // 설정자 (RUDPSessionFunctionDelegate를 통해 접근)
+    // 설정자 (ISessionReservationAccess를 통해 접근)
     void SetSessionKey(const unsigned char* key);    // copy_n(key, 16, sessionKey)
     void SetSessionSalt(const unsigned char* salt);  // copy_n(salt, 16, sessionSalt)
     void SetKeyObjectBuffer(unsigned char* buf);
@@ -385,7 +385,7 @@ public:
 
 ```cpp
 // MakeSendStream 내부 (RUDPIOHandler)
-auto& packetSequenceSet = sessionDelegate.GetCachedSequenceSet(session);
+auto& packetSequenceSet = sessionAccess.GetCachedSequenceSet(session);
 packetSequenceSet.clear();
 
 const MultiSocketRUDP::PacketSequenceSetKey key{

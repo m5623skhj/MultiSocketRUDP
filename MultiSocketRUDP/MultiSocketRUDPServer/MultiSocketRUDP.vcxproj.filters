@@ -81,7 +81,7 @@
     <ClCompile Include="..\Common\FlowController\RUDPReceiveWindow.cpp">
       <Filter>소스 파일\lib</Filter>
     </ClCompile>
-    <ClCompile Include="RUDPSessionFunctionDelegate.cpp">
+    <ClCompile Include="RUDPSessionAccess.cpp">
       <Filter>소스 파일\MultiSocketRUDPCore\Session</Filter>
     </ClCompile>
     <ClCompile Include="MultiSocketRUDPCore.cpp">
@@ -173,7 +173,7 @@
     <ClInclude Include="MemoryTracer.h">
       <Filter>소스 파일\MemoryTracer</Filter>
     </ClInclude>
-    <ClInclude Include="RUDPSessionFunctionDelegate.h">
+    <ClInclude Include="RUDPSessionAccess.h">
       <Filter>소스 파일\MultiSocketRUDPCore\Session</Filter>
     </ClInclude>
     <ClInclude Include="MultiSocketRUDPCore.h">
@@ -245,7 +245,19 @@
     <ClInclude Include="IRIOManager.h">
       <Filter>소스 파일\MultiSocketRUDPCore\Interface</Filter>
     </ClInclude>
-    <ClInclude Include="ISessionDelegate.h">
+    <ClInclude Include="ISessionRIOInitAccess.h">
+      <Filter>소스 파일\MultiSocketRUDPCore\Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="ISessionLifecycleAccess.h">
+      <Filter>소스 파일\MultiSocketRUDPCore\Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="ISessionPacketProcessingAccess.h">
+      <Filter>소스 파일\MultiSocketRUDPCore\Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="ISessionSendRecvAccess.h">
+      <Filter>소스 파일\MultiSocketRUDPCore\Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="ISessionReservationAccess.h">
       <Filter>소스 파일\MultiSocketRUDPCore\Interface</Filter>
     </ClInclude>
   </ItemGroup>
