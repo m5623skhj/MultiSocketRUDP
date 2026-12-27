@@ -235,19 +235,13 @@ dotnet run --project .\MultiSocketRUDPBotTester\ProtocolInteropTest\ProtocolInte
 MultiSocketRUDP/IntegrationTest/TestCert.pfx
 ```
 
-이 파일은 저장소에 커밋하지 않는다. 아래 스크립트는 서버 PFX만 생성한다. 현재 C++ 클라이언트가 요구하는 신뢰 루트와 접속 DNS/IP 이름은 별도 준비가 필요하며 스크립트만 실행하면 모든 TLS 통합 테스트가 통과한다는 보장은 없다. [TLS 인증서 전제 조건](../Common/TLSHelper.md#개발테스트-인증서)을 함께 확인한다.
+아래 배치는 `TestCert.pfx`와 공개 인증서 `TestCert.cer`를 생성한다. SAN은 `DevServerCert`와 `127.0.0.1`을 포함한다. 로컬 신뢰 조건은 [개발·테스트 인증서](../Common/TLSHelper.md#개발테스트-인증서)를 참고한다.
 
 ```powershell
 .\MultiSocketRUDP\Tool\ForTLS\CreateDevTLSPfx.bat
 ```
 
-GitHub Actions에서는 `GoogleTest.yml`에서 테스트 전에 이 스크립트를 실행한다.
-
-```yaml
-- name: Generate IntegrationTest certificate
-  shell: cmd
-  run: MultiSocketRUDP\Tool\ForTLS\CreateDevTLSPfx.bat
-```
+GitHub Actions의 Native GTest와 Native Stability는 [테스트 인증서 등록과 정리](CI.md#통합-테스트-인증서)를 수행한다.
 
 ---
 

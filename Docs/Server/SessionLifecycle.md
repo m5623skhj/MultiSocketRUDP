@@ -83,53 +83,13 @@ enum class SESSION_STATE : unsigned char {
 
 **트리거:** `RUDPSessionBroker::ReserveSession()` — SessionBroker worker thread
 
-**코드 경로:**
+**코드 경로**
 
-```cpp
-// 1. ReserveSession()에서 풀의 세션을 확보한다.
-RUDPSession* session = BrokerCoreAccess::AcquireSession(core);
-if (!session) {
-    sendBuffer.Init();
-    sendBuffer << RUDP_PROTOCOL_VERSION << CONNECT_RESULT_CODE::SERVER_FULL;
-    return nullptr;  // 호출자는 이 응답도 SendSessionInfoToClient()로 전송한다.
-}
-
-// 2. 브로커는 세션 상태 확인 후 BrokerCoreAccess::InitReserveSession(core, *session)을 호출한다.
-auto code = InitReserveSession(*session);
-
-// InitReserveSession 내부:
-{
-	// 초기화 실패도 안전하게 release queue로 전달할 수 있도록 먼저 예약 상태로 전이
-	session->sessionReservedTime = GetTickCount64();
-	session->stateMachine.SetReserved();
-	auto releaseOnFailure = MakeScopeExit([&] { session->AbortReservedSession(); });
-
-    // UDP 소켓 생성
-    SOCKET sock = WSASocket(AF_INET, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, WSA_FLAG_REGISTERED_IO);
-    bind(sock, INADDR_ANY, 0);
-    getsockname() → serverPort;
-
-    // RIO 등록
-    rioManager->InitializeSessionRIO(*session, session->GetThreadId());
-
-    // 수신 대기 등록
-    ioHandler->DoRecv(*session);
-
-	releaseOnFailure.Dismiss();
-}
-
-// 3. 암호화 키 생성
-InitSessionCrypto(*session);
-
-// 4. 성공 시 응답 버퍼 구성 직후 timeout 기준 시각 재설정
-sendBuffer.Init();
-sendBuffer << RUDP_PROTOCOL_VERSION << CONNECT_RESULT_CODE::SUCCESS;
-SetSessionInfoToBuffer(*session, rudpServerIP, sendBuffer);
-sessionAccess.SetSessionReservedTime(*session, GetTickCount64());
-
-// 5. ReserveSession()이 반환된 뒤 호출자가 성공 또는 실패 응답을 TLS로 전송한다.
-SendSessionInfoToClient(...);
-```
+1. 브로커가 `BrokerCoreAccess::AcquireSession(core)`을 호출한다. 확보에 실패하면 버전과 `SERVER_FULL`을 응답한다.
+2. 브로커의 `InitReserveSession`이 연결 상태를 검사한 뒤 `BrokerCoreAccess::InitReserveSession(core, session)`을 호출한다.
+3. Core가 예약 시각을 기록하고 `SetReserved`로 전이한다. 이후 소켓 생성, RIO 초기화 또는 수신 등록에 실패하면 범위 종료 시 예약을 취소한다.
+4. 브로커가 `InitSessionCrypto`를 수행하고 성공 응답을 작성한 뒤 `sessionAccess.SetSessionReservedTime`으로 기준 시각을 갱신한다.
+5. TLS 응답을 전송한다. [예약 실패와 응답 전송 실패](RUDPSessionBroker.md#세션-예약)의 정리 경로를 구분한다.
 
 **전이 후 상태:**
 - `sessionReservedTime`은 `InitReserveSession()` 시작 시 설정되고, 성공 응답 버퍼 구성 직후 다시 설정된다. 마지막 설정 시각부터 30초 타임아웃을 계산한다.
@@ -402,7 +362,7 @@ DoDisconnect()              DoDisconnect()
   TryTransitionToReleasing   TryTransitionToReleasing
     CONNECTED → RELEASING       이미 RELEASING → CAS 실패
     (성공)                       return (no-op)
-  PushToDisconnect()
+  SessionCoreAccess::PushToDisconnectTargetSession(core, *this)
 ```
 
 **결과:** OnDisconnected는 한 번만 호출됨 (CAS 원자성 보장).

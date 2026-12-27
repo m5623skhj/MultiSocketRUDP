@@ -99,17 +99,21 @@ void MultiSocketRUDPCore::RunIOWorkerThread(
 ### completion 유효성 확인과 정리
 
 ```cpp
+auto* session = context->session; // context와 session 검사 후
+ISessionSendRecvAccess::BeginIOCompletion(*session);
+auto completionGuard = Util::MakeScopeExit([session]() {
+    ISessionSendRecvAccess::CompleteIOCompletion(*session);
+});
 const bool isCurrentGeneration =
     context->ownerSessionId == context->session->GetSessionId() &&
     context->ownerSessionGeneration == context->session->GetSessionGeneration();
 
 if (!isCurrentGeneration) {
-    // 새 세션 상태는 건드리지 않고 원래 request의 context만 정리한다.
+    return HandleStaleCompletion(context);
 }
 
 if (status != 0) {
-    // RECV는 outstandingRecvIo 감소와 slot 반환,
-    // SEND는 실제 completion에서만 IO_NONE_SENDING 복구와 context 반환.
+    return HandleFailedCompletion(context, *session, status);
 }
 ```
 
@@ -181,7 +185,7 @@ void MultiSocketRUDPCore::RunRecvLogicWorkerThread(
 }
 ```
 
-IO Worker가 완료 context를 logic queue에 넣은 뒤 `SetEvent()`에 실패한 경우에도 `RECV_LOGIC_EVENT_SIGNAL_FAILED`를 보고한다. 세 치명 오류의 callback 계약과 재시작 절차는 [[FatalErrorHandling]]에서 확인한다.
+IO Worker가 완료 context를 logic queue에 넣은 뒤 `SetEvent()`에 실패한 경우에도 `RECV_LOGIC_EVENT_SIGNAL_FAILED`를 보고한다. 세션 풀 반환 실패를 포함한 치명 오류의 콜백 계약과 재시작 절차는 [[FatalErrorHandling]]에서 확인한다.
 
 ### 10초 대기의 의미
 
@@ -423,7 +427,7 @@ void RUDPSessionManager::HeartbeatCheck(const unsigned long long now) const
                 sessionAccess.AbortReservedSession(*session);
                 // → TryAbortReserved() CAS: RESERVED → RELEASING_BY_ABORT_RESERVED
                 // → 공통 release queue 등록
-                // → close → drain → cleanup → ReleaseSession
+                // → close → drain → cleanup → FinalizeRelease
             }
         }
     }

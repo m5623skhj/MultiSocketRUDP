@@ -55,25 +55,26 @@ bool DoRecv(RUDPSession& session) const override;
 ```
 
 세션에 다음 RIO Receive를 등록한다.
-#### `bool DoSend(RUDPSession& session, ThreadIdType threadId) const`
+
+#### `bool DoSend(OUT RUDPSession& session, ThreadIdType threadId) const`
 - 세션 송신 시도 진입점이다.
 - 세션 단위 `ioMode` CAS로 동시 송신을 직렬화한다.
 
 ### 비공개 함수
 
-#### `bool RecvIOCompleted(IOContext* contextResult, ULONG transferred, BYTE threadId) const`
+#### `bool RecvIOCompleted(OUT IOContext* contextResult, ULONG transferred, BYTE threadId) const`
 - 수신 완료 데이터를 `NetBuffer`로 복사해 RecvLogic Worker로 넘기고, 곧바로 다음 `DoRecv()`를 재등록한다.
 
 #### `bool SendIOCompleted(IOContext* context, BYTE threadId) const`
 - 송신 완료 후 `IO_NONE_SENDING`을 복구하고 후속 송신을 이어간다.
 
-#### `bool TryRIOSend(RUDPSession& session, IOContext* context) const`
+#### `bool TryRIOSend(OUT RUDPSession& session, IOContext* context) const`
 - 준비된 send context를 실제 `RIOSendEx` 호출로 연결한다.
 
-#### `std::pair<bool, IOContext*> MakeSendContext(RUDPSession& session, ThreadIdType threadId) const`
+#### `std::pair<bool, IOContext*> MakeSendContext(OUT RUDPSession& session, ThreadIdType threadId) const`
 - 이번 송신에 사용할 `IOContext`를 만들고 전송 컨텍스트를 준비한다.
 
-#### `std::pair<bool, unsigned int> MakeSendStream(RUDPSession& session, ThreadIdType threadId) const`
+#### `std::pair<bool, unsigned int> MakeSendStream(OUT RUDPSession& session, ThreadIdType threadId) const`
 - 이번 `RIOSendEx`에 실을 전송 스트림을 구성한다.
 - 성공 여부와 총 송신 바이트 수를 함께 반환한다.
 
@@ -83,7 +84,7 @@ bool DoRecv(RUDPSession& session) const override;
 #### `SEND_PACKET_INFO_TO_STREAM_RETURN StoredSendPacketInfoToStream(...) const`
 - 세션 send queue에서 꺼낸 송신 후보를 스트림 버퍼에 적재한다.
 
-#### `bool RefreshRetransmissionSendPacketInfo(SendPacketInfo* sendPacketInfo, ThreadIdType threadId) const`
+#### `bool RefreshRetransmissionSendPacketInfo(OUT SendPacketInfo* sendPacketInfo, ThreadIdType threadId) const`
 - `RequiresRetransmission()`인 신뢰 데이터 패킷의 RTO deadline을 계산하고 thread별 `RetransmissionScheduler` heap에 schedule entry를 등록한다.
 
 ---
@@ -137,51 +138,25 @@ bool DoRecv(RUDPSession& session) const override;
 수신 완료 뒤에는 해제된 context를 다시 등록해 동시 수신 대기 수를 유지한다.
 
 > 반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
+
 ## 4. DoSend — 송신 소유권 획득 (CAS 방식)
 
 ```cpp
-bool RUDPIOHandler::DoSend(RUDPSession& session, ThreadIdType threadId) const
+[[nodiscard]]
+bool DoSend(OUT RUDPSession& session, ThreadIdType threadId) const override;
 ```
 
-**한 세션에 동시에 하나의 RIO Send만 허용**하는 CAS 방식이다. 소유권 획득 실패 시 계속 회전하며 기다리지 않고 반환한다.
+세션당 한 번에 한 송신자만 `IO_SENDING`을 소유한다. 송신 상태는 `sessionAccess.GetSendIOMode(session)`을 통해 변경한다.
 
-```cpp
-{
-    auto& sendCtx = session.rioContext.GetSendBuffer();
+| 조건 | 처리 |
+|---|---|
+| 세션이 해제 중이거나 다른 송신자가 CAS에 성공한 상태 | 추가 송신을 등록하지 않고 `true`를 반환한다. |
+| 소유권 획득 후 큐가 비어 있음 | `IO_NONE_SENDING`으로 되돌린 뒤 큐를 다시 확인한다. 그 사이 패킷이 추가됐으면 획득을 재시도한다. |
+| `MakeSendContext`가 빈 컨텍스트를 반환 | 소유권을 반납한다. 구성에 성공했고 보낼 항목이 생겼으면 재시도하고, 그 외에는 구성 결과를 반환한다. |
+| 송신 손실 모의 대상 | 컨텍스트와 소유권을 반납한 뒤 다음 송신을 시도한다. |
+| 전송할 데이터가 있음 | `TryRIOSend` 결과를 반환한다. 성공한 송신의 완료 처리에서 소유권을 반납한다. |
 
-    // CAS: IO_NONE_SENDING → IO_SENDING
-    IO_MODE expected = IO_MODE::IO_NONE_SENDING;
-    if (!sendCtx.ioMode.compare_exchange_strong(
-            expected, IO_MODE::IO_SENDING,
-            std::memory_order_acq_rel)) {
-        // 이미 다른 Send 진행 중 → 현재 Send 완료 후 자동으로 재시도됨
-        return true;  // false가 아님! 에러가 아닌 정상 경쟁 상황
-    }
-
-    // IO_SENDING 상태 획득 성공 → 배치 전송 스트림 구성 + 전송
-    if (!MakeSendStream(session, threadId).first) {
-        // 보낼 패킷 없음 → 즉시 IO_NONE_SENDING 복원
-        sendCtx.ioMode.store(IO_MODE::IO_NONE_SENDING, std::memory_order_release);
-        return true;
-    }
-
-    return true;
-}
-```
-
-**왜 송신 소유권이 필요한가:**
-
-```
-RIO_RQ(Request Queue)는 세션당 1개.
-같은 세션에 복수의 RIOSendEx가 동시에 등록되면:
-  → 완료 순서가 보장되지 않음
-  → 패킷 순서가 뒤바뀔 수 있음 (seq=5가 seq=3보다 먼저 도착)
-
-SpinLock(CAS)으로 직렬화:
-  → 한 번에 하나의 RIOSendEx만 진행
-  → SendIOCompleted에서 IO_NONE_SENDING 복원 후 DoSend 재호출
-  → 큐에 남은 패킷을 순차적으로 전송
-```
+`true`는 호출을 정상 처리했다는 뜻이다. 데이터그램 전송이나 원격 수신 성공을 보장하지 않는다.
 
 ---
 
@@ -192,7 +167,8 @@ std::pair<bool, unsigned int> RUDPIOHandler::MakeSendStream(
     RUDPSession& session, ThreadIdType threadId) const
 ```
 
-`MakeSendContext()`는 이번 송신에 사용할 `IOContext`를 준비하고,  
+`MakeSendContext()`는 `session.GetSocketAddressInet()`으로 주소를 값으로 받아 `IOContext`의 등록된 `clientAddrBuffer`에 복사한다. 비동기 송신에는 컨텍스트의 버퍼를 사용한다.
+
 `MakeSendStream()`은 신뢰·신뢰성 없는 두 큐에서 선택한 여러 패킷을 송신 버퍼에 묶어 단일 `RIOSendEx`에 실을 스트림을 구성한다.
 
 **32KB 할당 버퍼에 여러 완전한 프레임을 묶되 실제 단일 `RIOSendEx` 데이터그램은 최대 1024바이트다.**
@@ -264,69 +240,15 @@ MAX_WIRE_PACKET_SIZE = 1024 bytes (프레임 및 묶음 UDP 데이터그램 상�
 ## 7. IOCompleted — 완료 처리 분기
 
 ```cpp
-bool RUDPIOHandler::IOCompleted(
-    IOContext* context,
-    ULONG bytesTransferred,
-    ThreadIdType threadId,
-    LONG status) const
+[[nodiscard]]
+bool IOCompleted(IOContext* context, ULONG transferred, BYTE threadId, LONG status = 0) const override;
 ```
 
-`IO Worker Thread`에서 `RIODequeueCompletion` 후 호출된다.
+IO 워커가 완료 큐에서 꺼낸 결과를 처리한다. 유효한 컨텍스트와 세션을 확인하면 `ISessionSendRecvAccess::BeginIOCompletion`을 먼저 호출한다. 범위 종료 시 `CompleteIOCompletion`이 실행되므로 이전 세대나 실패한 작업을 처리하는 동안에도 세션의 RIO 자원이 해제되지 않는다.
 
-```cpp
-{
-    if (context == nullptr || context->session == nullptr) return false;
-    RUDPSession* session = context->session;
-
-    const bool currentGeneration =
-        context->ownerSessionId == session->GetSessionId() &&
-        context->ownerSessionGeneration == session->GetSessionGeneration();
-    if (!currentGeneration) {
-        // 현재 세션 상태는 건드리지 않고 원래 작업만 정리
-        if (context->ioType == RIO_OPERATION_TYPE::OP_RECV)
-            ReleaseRecvContext(context);
-        else if (context->ioType == RIO_OPERATION_TYPE::OP_SEND)
-            contextPool.Free(context);
-        return true;
-    }
-
-    if (status != 0) {
-        // recv slot·outstandingRecvIo 또는 send context·I/O mode를 먼저 정리
-        if (context->ioType == RIO_OPERATION_TYPE::OP_RECV)
-            ReleaseRecvContext(context);
-        else {
-            sessionAccess.GetSendIOMode(*session).store(IO_MODE::IO_NONE_SENDING);
-            contextPool.Free(context);
-        }
-        if (status == WSA_OPERATION_ABORTED && session->IsReleasing())
-            return true;
-        const auto reason = status == WSAECONNRESET
-            ? DISCONNECT_REASON::NORMAL
-            : DISCONNECT_REASON::BY_ERROR;
-        session->DoDisconnect(reason);
-        return true;
-    }
-
-    switch (context->ioType) {
-    case RIO_OPERATION_TYPE::OP_RECV:
-        if (!RecvIOCompleted(context, bytesTransferred, threadId)) {
-            context->session->DoDisconnect(DISCONNECT_REASON::BY_ERROR);
-            return false;
-        }
-        return true;
-
-    case RIO_OPERATION_TYPE::OP_SEND:
-        if (!SendIOCompleted(context, threadId)) {
-            context->session->DoDisconnect(DISCONNECT_REASON::BY_ERROR);
-            return false;
-        }
-        return true;
-
-    default:
-        return false;
-    }
-}
-```
+1. **이전 세대** — ID 또는 세대가 다르면 `HandleStaleCompletion`에서 원래 수신 슬롯이나 송신 컨텍스트만 반환한다. 현재 세션의 송신 상태를 바꾸지 않는다.
+2. **현재 세대의 실패** — `HandleFailedCompletion`에서 수신 슬롯 또는 송신 상태와 컨텍스트를 정리한다. 해제 중 `WSA_OPERATION_ABORTED`는 정상 취소로 처리한다. `WSAECONNRESET`은 `NORMAL`, 나머지 오류는 `BY_ERROR`로 종료를 요청한다.
+3. **현재 세대의 성공** — `DispatchSuccessfulCompletion`이 수신과 송신 완료를 구분한다. 후속 처리 실패 시 `DoDisconnect(DISCONNECT_REASON::BY_ERROR)`를 요청한다.
 
 **`IOContext` 구조체:**
 

@@ -7,7 +7,7 @@
 ## 현재 생성자
 
 ```cpp
-RUDPSessionBroker(
+explicit RUDPSessionBroker(
     MultiSocketRUDPCore& inCore,
     ISessionReservationAccess& inSessionAccess,
     TLSHelper::ServerCertificateConfig inServerCertificateConfig);
@@ -20,68 +20,47 @@ TLS 설정은 `ServerCertificateConfig`로 전달된다.
 
 ## 시작 흐름
 
-`Start(listenPort, rudpSessionIP)`는 아래를 수행한다.
+`Start(listenPort, rudpSessionIP)`는 TCP 수신 소켓을 열고 워커 4개와 수락 스레드를 시작한다. 수락 스레드는 소켓과 수락 시각, 연결 ID 등으로 `PendingConnection`을 구성한다. 대기 큐가 32개로 가득 차면 새 연결을 닫는다.
 
-1. `OpenSessionBrokerSocket(listenPort)`
-2. 워커 thread pool 4개 시작
-3. `sessionBrokerThread` 시작
-4. `accept()`로 들어온 클라이언트를 큐에 적재
-5. 워커가 `HandleClientConnection(clientSocket, rudpSessionIP, stopToken)` 처리
-
-#### `HandleClientConnection`
-
-```cpp
-void HandleClientConnection(SOCKET clientSocket, const std::string& rudpSessionIP, const std::stop_token& stopToken);
-```
-
-| 파라미터 | 타입 | 설명 |
-|----------|------|------|
-| `clientSocket` | `SOCKET` | 연결된 클라이언트 소켓 |
-| `rudpSessionIP` | `const std::string&` | 세션의 IP 주소 |
-| `stopToken` | `const std::stop_token&` | 스레드 중단 제어를 위한 토큰 |
 ## 클라이언트 처리
 
-각 연결은 worker thread에서 아래 흐름으로 처리한다.
+```cpp
+void HandleClientConnection(const PendingConnection& inConnection, const std::stop_token& stopToken);
+```
 
-1. `TLSHelperServer localTlsHelper(serverCertificateConfig)`
-2. `localTlsHelper.Initialize()`
-3. `localTlsHelper.Handshake(clientSocket, stopToken)`
-4. `ReceiveProtocolVersion(clientSocket, RUDP_PROTOCOL_VERSION, stopToken)`
-5. `ReserveSession(sendBuffer, rudpSessionIP)`
-6. `SendSessionInfoToClient(clientSocket, localTlsHelper, sendBuffer)`
-7. 전송 실패 시 `sessionAccess.AbortReservedSession(*session)`
+워커는 `inConnection`의 소켓을 담당한다. `stopToken`이 중지를 요청하면 진행 중인 소켓 작업을 종료할 수 있도록 중지 콜백이 작동한다.
 
-버전은 TLS 레코드 안의 4바이트 big-endian 값이며 현재 상수는 `2`다. 누락·불일치·5초 deadline 초과·중지 요청이면 세션을 예약하기 전에 연결을 종료한다.
-
-핵심은 TLS helper가 "브로커 전역 1개"가 아니라 "연결당 1개"라는 점이다.
+1. `acceptedAt + TLSHelper::BROKER_NEGOTIATION_TIMEOUT`으로 마감 시각을 정한다. 수락 후 워커 큐에서 기다린 시간도 12초에 포함한다.
+2. 연결별 `TLSHelperServer`에 마감 시각을 전달하고 인증서를 초기화한 뒤 TLS 핸드셰이크를 진행한다.
+3. `ReceiveProtocolVersion`으로 암호화된 4바이트 big-endian 버전 `2`를 확인한다. 버전 불일치나 협상 실패 시 세션을 할당하지 않는다.
+4. 남은 시간을 소켓에 적용한 뒤 `ReserveSession`으로 응답을 작성한다. `SendSessionInfoToClient`가 실패하고 세션 포인터가 있으면 `sessionAccess.AbortReservedSession(*session)`을 호출한다.
 
 ---
 
 ## 세션 예약
 
-### `InitReserveSession`
+### 브로커의 `InitReserveSession`
 
 ```cpp
 [[nodiscard]]
 CONNECT_RESULT_CODE InitReserveSession(OUT RUDPSession& session) const;
 ```
 
-세션을 예약 상태로 초기화한다.
+`session`은 풀에서 확보한 세션이다. 브로커가 연결 상태를 먼저 확인한다. 이미 연결됐다면 `ALREADY_CONNECTED_SESSION`을 반환한다. 그 외에는 `BrokerCoreAccess::InitReserveSession(core, session)`을 통해 [Core의 예약 결과](MultiSocketRUDPCore.md#7-내부-동작--initreservesession)를 반환한다.
 
-| 파라미터 | 타입 | 설명 |
-|----------|------|------|
-| `session` | `RUDPSession&` | **[출력]** 초기화할 세션 인스턴스 |
+### `ReserveSession`의 결과 처리
 
-**반환값**: 작업 결과 코드(`CONNECT_RESULT_CODE`). 반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
+| 단계 | 처리 |
+|---|---|
+| 세션 확보 | `BrokerCoreAccess::AcquireSession(core)`가 `nullptr`를 반환하면 `SERVER_FULL`로 응답한다. 획득이 차단된 경우도 포함한다. |
+| 예약 | `InitReserveSession`의 결과가 `SUCCESS`일 때만 `InitSessionCrypto`로 키와 솔트를 준비한다. 암호화 초기화 실패는 `SESSION_KEY_GENERATION_FAILED`로 기록한다. |
+| 성공 응답 | 버전과 결과 코드 뒤에 서버 주소·포트, 세션 ID, 키, 솔트를 기록한 다음 `sessionAccess.SetSessionReservedTime`으로 예약 시각을 갱신한다. |
+| 실패 응답 | 버전과 결과 코드만 기록한다. 확보한 세션이 예약 상태이면 예약을 취소하고 그 밖의 상태이면 `DoDisconnect(DISCONNECT_REASON::BY_ERROR)`를 호출한다. |
 
-`ReserveSession(...)`는 아래를 수행한다.
+`ReserveSession`이 반환하는 포인터만으로 예약 성공 여부를 알 수 없다. 응답에 기록된 결과 코드를 확인한다.
 
-1. `AcquireSession()`
-2. `InitReserveSession(*session)`
-3. `InitSessionCrypto(*session)`
-4. `sendBuffer << RUDP_PROTOCOL_VERSION << connectResultCode`
-5. 성공 시 `serverIp`, `port`, `sessionId`, `sessionKey`, `sessionSalt` 기록
-6. 실패 시 예약 상태는 `AbortReservedSession()`, 그 밖의 상태는 `DoDisconnect(DISCONNECT_REASON::BY_ERROR)`로 정리
+---
+
 ## 세션 정보 페이로드
 
 현재 브로커 응답의 결과 코드는 `1B`다.
@@ -107,15 +86,11 @@ CONNECT_RESULT_CODE InitReserveSession(OUT RUDPSession& session) const;
 
 ## TLS 종료
 
-`SendSessionInfoToClient(...)`는 아래 순서로 마무리한다.
+`SendSessionInfoToClient`는 헤더를 채운 뒤 응답을 암호화하고 `SendAll`로 전송한다. 각 송신에는 공통 마감 시각까지 남은 시간을 적용한다.
 
-1. `PacketCryptoHelper::SetHeader(sendBuffer)`
-2. `localTlsHelper.EncryptData(...)`
-3. `SendAll(...)`
-4. `localTlsHelper.EncryptCloseNotify(...)`
-5. `SendAll(...)`
-6. `shutdown(clientSocket, SD_SEND)`
-7. 짧은 `recv(...)` 루프로 FIN 정리
+- `close_notify` 암호화에 성공하면 알림도 전송한다. 전송에 실패하면 `false`를 반환한다.
+- 응답 전송 후 `close_notify` 암호화 자체가 실패하면 진단을 남기고 종료를 계속한다.
+- `shutdown(clientSocket, SD_SEND)` 이후에는 상대방의 FIN을 기다리는 추가 수신 루프가 없다.
 
 ---
 
@@ -125,39 +100,9 @@ CONNECT_RESULT_CODE InitReserveSession(OUT RUDPSession& session) const;
 
 버전 거절은 `reason`, `expected_version`, `received_version` 또는 `unavailable`, `plain_bytes`, `socket_error`를 기록한다. 잘못된 버전을 실제로 해석한 경우와 버전을 받지 못한 경우를 구분한다. 핸드셰이크에 함께 들어온 애플리케이션 레코드는 `TakePendingHandshakeData()`로 먼저 처리한다.
 
-## 문서상 주의점
-
-- 현재 브로커 생성자는 `ServerCertificateConfig` 기반이다.
-- 현재 TLS helper는 per-connection 인스턴스로 생성된다.
-- `ReserveSession()` 실패 시 세션 정리 흐름까지 포함한다.
-- TLS 핸드셰이크 뒤 프로토콜 버전 `2`를 먼저 검증한다.
-- 세션 정보 응답은 동일한 버전 4바이트 뒤에 1바이트 결과 코드를 둔다.
+같은 프로세스의 연결 ID를 기준으로 수락, 워커 대기, 인증서 초기화, 핸드셰이크, 버전 확인, 예약과 응답 전송을 추적한다. 서버와 클라이언트는 연결 ID를 각각 부여한다.
 
 ---
-
-
----
-
-### `InitReserveSession`
-
-```cpp
-[[nodiscard]]
-static CONNECT_RESULT_CODE InitReserveSession(const MultiSocketRUDPCore& core, RUDPSession& session)
-```
-
-`MultiSocketRUDPCore`를 사용하여 세션의 예약을 초기화한다. 내부적으로는 `core` 객체의 초기화 로직을 호출하여 세션 상태를 준비한다.
-
-| 파라미터 | 타입 | 설명 |
-|----------|------|------|
-| `core` | `const MultiSocketRUDPCore&` | 세션 초기화에 사용할 RUDP 코어 인스턴스 |
-| `session` | `RUDPSession&` | 초기화할 대상 세션 |
-
-**반환값**: `CONNECT_RESULT_CODE` 열거형을 통해 초기화 성공 또는 실패 원인을 반환한다.
-
-> **주의:** `[[nodiscard]]`가 지정되어 있으므로 반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
-
-#### 내부 메서드 주의사항
-본 함수는 `private` 접근 제한자 하에 있으므로, 클래스 내부의 핵심 로직에서만 호출된다. 외부에서 직접 호출할 수 없으며, `MultiSocketRUDPCore`를 통한 세션 생명주기 관리 프로세스 안에서 동작한다.
 
 ## 관련 문서
 

@@ -58,19 +58,19 @@
   <path d="M 590 268 Q 540 340 488 356" fill="none" stroke="#f87171" stroke-width="2" marker-end="url(#arr-red)"/>
   <rect x="513" y="294" width="74" height="28" rx="4" fill="#0f172a"/>
   <text x="550" y="306" text-anchor="middle" font-size="9" fill="#f87171">DoDisconnect()</text>
-  <text x="550" y="318" text-anchor="middle" font-size="9" fill="#ef4444">오류/재전송초과/</text>
+  <text x="550" y="318" text-anchor="middle" font-size="9" fill="#ef4444">정상·오류·한도 초과</text>
 
 
   <path d="M 305 160 Q 240 270 295 350" fill="none" stroke="#f87171" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arr-red)"/>
-  <rect x="186" y="230" width="80" height="28" rx="4" fill="#0f172a"/>
-  <text x="226" y="242" text-anchor="middle" font-size="9" fill="#f87171">AbortReserved()</text>
-  <text x="226" y="254" text-anchor="middle" font-size="9" fill="#dc2626">30초 타임아웃</text>
+  <rect x="170" y="230" width="112" height="28" rx="4" fill="#0f172a"/>
+  <text x="226" y="242" text-anchor="middle" font-size="9" fill="#f87171">AbortReservedSession()</text>
+  <text x="226" y="254" text-anchor="middle" font-size="9" fill="#dc2626">예약 실패·만료·중지</text>
 
 
   <path d="M 295 390 Q 200 430 168 278" fill="none" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-  <rect x="154" y="385" width="80" height="28" rx="4" fill="#0f172a"/>
-  <text x="194" y="397" text-anchor="middle" font-size="9" fill="#94a3b8">Disconnect()</text>
-  <text x="194" y="409" text-anchor="middle" font-size="9" fill="#64748b">I/O 완료 대기 후 풀 반환</text>
+  <rect x="132" y="345" width="122" height="28" rx="4" fill="#0f172a"/>
+  <text x="193" y="357" text-anchor="middle" font-size="9" fill="#94a3b8">FinalizeRelease()</text>
+  <text x="193" y="369" text-anchor="middle" font-size="9" fill="#64748b">I/O 정리·세대 확인 후 반환</text>
 
 
   <rect x="30" y="390" width="230" height="75" rx="8" fill="#1e293b" stroke="#334155" stroke-width="1"/>

@@ -19,16 +19,22 @@ msbuild .\MultiSocketRUDP\MultiSocketRUDP.sln /t:IntegrationTest /p:Configuratio
 .\MultiSocketRUDP\Tool\BuildIntegrationTestAndRun.bat
 ```
 
-통합 테스트용 `MultiSocketRUDP/IntegrationTest/TestCert.pfx`는 커밋하지 않는다. `CreateDevTLSPfx.bat`는 `DevServerCert` PFX만 생성한다. 현재 C++ TLS 이름·체인 검증에 필요한 신뢰와 접속 이름 SAN을 자동 준비하지 않으므로 [인증서 전제 조건](../Common/TLSHelper.md#개발테스트-인증서)을 확인한다.
+`CreateDevTLSPfx.bat`는 `MultiSocketRUDP/IntegrationTest`에 `TestCert.pfx`와 `TestCert.cer`를 생성한다. `127.0.0.1`은 인증서 SAN에 들어 있다. 로컬에서는 [인증서 신뢰 조건](../Common/TLSHelper.md#개발테스트-인증서)을 별도로 확인한다. [CI](CI.md#통합-테스트-인증서)는 등록과 정리를 자동으로 수행한다.
 
 ---
+
+## TLS 대기와 종료 검증
+
+- `IdleAndIncompleteTlsConnectionsTimeOutAndWorkersAcceptNewClients`는 유휴 연결 4개 중 하나에 불완전한 TLS 레코드를 보낸다. 연결마다 대기 시간을 다시 부여하지 않고 공통 마감 시각까지 닫혔는지 확인한 뒤 새 클라이언트의 연결을 검증한다.
+- `BROKER_CLOSE_TIMEOUT`은 서버 협상 제한 12초에 테스트 여유 2초를 더한 값이다. 서버 설정은 12초로 유지된다.
+- `StopServerCancelsIdleTlsConnectionsAndClosesQueuedSockets`는 연결 8개로 워커와 대기 큐를 채우고 서버 종료 시 소켓이 닫히는지 검사한다. 검사에 실패해도 테스트 측 소켓을 닫아 종료 대기가 남지 않도록 한다.
 
 ## 시나리오 선택
 
 | 시나리오 | 핵심 계약 |
 |---|---|
 | `connect` | TLS 세션 발급 후 UDP CONNECT와 연결 통계 |
-| `reserve-timeout` | CONNECT가 없는 예약 세션의 pool 반환 |
+| `reserve-timeout` | CONNECT가 없는 예약 세션의 풀 반환. 테스트 전용 시간 조정이 가능한 Debug에서만 수행한다. |
 | `echo` | 요청·응답 payload 왕복 |
 | `ping` | 등록된 애플리케이션 handler를 통한 Ping/Pong 왕복 |
 | `drop-ack` | ACK 누락 후 재전송 한계 disconnect |

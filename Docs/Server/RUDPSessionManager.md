@@ -11,7 +11,7 @@
 1. [설계 목적 — 풀 패턴](#1-설계-목적--풀-패턴)
 2. [초기화 — `Initialize`](#2-초기화--initialize)
 3. [세션 할당 — `AcquireSession`](#3-세션-할당--acquiresession)
-4. [세션 반환 — `ReleaseSession`](#4-세션-반환--releasesession)
+4. [세션 반환 — `FinalizeRelease`](#4-세션-반환--finalizerelease)
 5. [함수 설명](#5-함수-설명)
 6. [세션 조회](#6-세션-조회)
 7. [연결 수 카운터](#7-연결-수-카운터)
@@ -32,7 +32,7 @@
 
 운영 중:
   연결: AcquireSession() → O(1) pop_front (list)
-  해제: ReleaseSession() → O(1) push_back (list)
+  해제: FinalizeRelease() → O(1) push_back (list)
   조회: GetUsingSession(id) → O(1) 배열 인덱스
 
 서버 종료 시:
@@ -44,7 +44,7 @@
 | 연산 | 시간복잡도 | 동기화 |
 |------|-----------|--------|
 | `AcquireSession()` | O(1) | `mutex` |
-| `ReleaseSession()` | 컨테이너 조작은 평균 O(1), 세션 초기화 비용 별도 | `mutex` |
+| `FinalizeRelease()` | 컨테이너 조작은 평균 O(1), 세션 초기화 비용 별도 | `mutex` |
 | `GetUsingSession(id)` | O(1) | 없음 |
 | `GetReleasingSession(id)` | O(1) | 없음 |
 
@@ -53,104 +53,50 @@
 ## 2. 초기화 — `Initialize`
 
 ```cpp
-bool RUDPSessionManager::Initialize(
-    BYTE numOfWorkerThread,
-    SessionFactoryFunc&& factoryFunc
-)
+bool Initialize(const BYTE inNumOfWorkerThreads, SessionFactoryFunc&& factory);
 ```
 
-```cpp
-{
-    for (size_t i = 0; i < maxSessionSize; ++i) {
-        // ① 콘텐츠 팩토리 호출 (콘텐츠 서버가 구현한 람다)
-        RUDPSession* session = factoryFunc(core);
-        if (!session) {
-            LOG_ERROR(std::format("Session factory returned nullptr at index {}", i));
-            return false;
-        }
+이미 초기화되었으면 `true`를 반환한다. 최초 초기화에는 1개 이상의 워커와 세션 팩토리가 필요하다. `CreateSessionPool`은 다음 순서로 풀을 준비한다.
 
-        // ② sessionId 설정 = 인덱스 (불변식: sessionList[id] = session with id==i)
-        sessionAccess.SetSessionId(*session, static_cast<SessionIdType>(i));
-
-        // ③ 스레드 배정 (RIO 완료 큐 분산)
-        sessionAccess.SetThreadId(*session, static_cast<ThreadIdType>(i % numOfWorkerThread));
-        // → 세션 0,N,2N,... → threadId=0
-        // → 세션 1,N+1,2N+1,... → threadId=1
-
-        // ④ 풀에 등록
-        sessionList.emplace_back(session);
-        unusedSessionIdList.emplace_back(static_cast<SessionIdType>(i));
-        unusedSessionIdSet.emplace(static_cast<SessionIdType>(i));
-    }
-
-    LOG_DEBUG(std::format("Session pool initialized. Size={}", maxSessionSize));
-    return true;
-}
-```
-
-**`sessionId == sessionList 인덱스` 불변식의 의미:**
-
-```cpp
-// GetUsingSession 구현
-RUDPSession* GetUsingSession(SessionIdType id) const {
-    if (id >= sessionList.size()) return nullptr;
-    auto* session = sessionList[id];  // O(1) 인덱스 접근
-    return session->IsUsingSession() ? session : nullptr;
-}
-```
-
-인덱스 검색 없이 `id`로 직접 배열에 접근하므로 O(1) 보장.
+1. `sessionFactory(core)`의 결과를 임시 `unique_ptr`로 보관한다. 널 포인터이거나 `ISessionLifecycleAccess::IsOwnedByCore(*session, core)`가 거짓이면 실패한다. 다른 Core에서 만든 세션은 해제 요청을 다른 큐로 보낼 수 있기 때문이다.
+2. `sessionAccess`를 통해 ID를 배열 인덱스로, 스레드 ID를 `sessionIndex % numOfWorkerThreads`로 정하고 세션을 초기화한다.
+3. 모든 세션이 준비되면 `unusedSessionIdListLock` 아래에서 세션 배열, 미사용 목록과 집합을 한꺼번에 교체하고 획득 차단을 해제한다. 중간에 실패하면 임시 소유자가 생성한 세션을 정리한다.
 
 ---
 
 ## 3. 세션 할당 — `AcquireSession`
 
 ```cpp
-RUDPSession* RUDPSessionManager::AcquireSession()
+[[nodiscard]]
+RUDPSession* AcquireSession();
 ```
 
-```cpp
-{
-    std::scoped_lock lock(unusedSessionIdListLock);
+초기화 전, 획득 차단 중 또는 미사용 목록이 비어 있으면 `nullptr`를 반환한다. 그 외에는 같은 잠금 안에서 목록 맨 앞 ID를 꺼내 집합에서도 지운 뒤 `sessionList[id]`를 반환한다.
 
-    if (unusedSessionIdList.empty()) {
-        LOG_ERROR("Session pool exhausted");
-        return nullptr;
-    }
-
-    SessionIdType id = unusedSessionIdList.front();
-    unusedSessionIdList.pop_front();
-    unusedSessionIdSet.erase(id);
-
-    // 연결 카운터 증가는 TryConnect 성공 후에 (아직 RESERVED)
-    return sessionList[id];
-}
-```
-
-**`std::list` 선택 이유:**
-
-```
-vector: pop_front() → O(N) (앞 요소 제거 후 나머지 이동)
-list:   pop_front() → O(1), push_back() → O(1)
-
-빈번한 pop_front + push_back이 있으므로 list가 적합하다.
-```
+할당만으로 연결 수는 바뀌지 않는다. 브로커가 Core를 통해 예약한 뒤 최초 CONNECT가 성공해야 연결 수를 늘린다.
 
 ---
 
-## 4. 세션 반환 — `ReleaseSession`
+## 4. 세션 반환 — `FinalizeRelease`
 
 ```cpp
-bool RUDPSessionManager::ReleaseSession(SessionIdType sessionId);
+[[nodiscard]]
+SESSION_RELEASE_RESULT ResolveReleaseRequest(SessionReleaseRequest request, OUT RUDPSession*& outSession);
+[[nodiscard]]
+SESSION_RELEASE_RESULT FinalizeRelease(SessionReleaseRequest request);
 ```
 
-1. ID 범위와 세션 포인터를 검사한다.
-2. 상태가 `RELEASING` 또는 `RELEASING_BY_ABORT_RESERVED`인지 확인하고 종료 사유를 보관한다.
-3. `unusedSessionIdListLock` 안에서 `unusedSessionIdSet.contains()`로 이중 반환을 거부한다.
-4. `InitializeSession()`으로 세션을 초기화한 뒤 목록과 집합에 ID를 추가한다.
-5. 원래 상태가 `RELEASING`인 연결 세션만 `DecrementConnectedCount()`로 통계를 갱신한다. 예약 중단은 연결 해제 통계에서 제외한다.
+두 함수는 Core 해제 스레드에서 사용한다. `request`에는 세션 ID와 세대가 들어간다. `ResolveReleaseRequest`는 풀 잠금 안에서 요청을 검사하고 성공한 경우에만 `outSession`에 세션을 제공한다.
 
-수명 정리·I/O 완료 대기는 이 함수 전에 release worker가 끝내야 한다. 목록 잠금만으로 사용 중인 세션을 안전하게 반환할 수 있는 것은 아니다.
+| 단계 | 결과 | Core의 처리 |
+|---|---|---|
+| 정리 전 검사 | `STALE_REQUEST` 또는 `ALREADY_RELEASED` | 이전 세대나 이미 반환된 세션은 건드리지 않고 요청을 끝낸다. |
+| 정리 전 검사 | `INVALID_SESSION_ID` 또는 `INVALID_SESSION_STATE` | 매니저가 신규 획득을 차단하고 Core가 `SESSION_POOL_RELEASE_FAILED`를 보고한다. |
+| `TryFinalizeDisconnect` | `false` | 작업이 남아 있으므로 같은 요청을 다시 큐에 넣는다. |
+| 정리 후 `FinalizeRelease` | `SUCCESS` | 초기화 후 미사용 목록과 집합에 반환한다. |
+| 정리 후 `FinalizeRelease` | 그 밖의 모든 결과 | 신규 획득을 차단하고 풀 반환 실패를 보고한다. 정리 전과 달리 세대 불일치도 무시하지 않는다. |
+
+`FinalizeRelease`는 풀 잠금 아래 요청을 재검증하고 해제 상태와 사유를 저장한 뒤 `sessionAccess.InitializeSession`을 호출한다. 잠금을 해제한 뒤 일반 해제 상태에서만 연결 수를 줄인다. 예약 취소에는 연결 수 감소가 없다.
 
 ---
 
@@ -166,8 +112,8 @@ bool RUDPSessionManager::ReleaseSession(SessionIdType sessionId);
 #### `RUDPSession* AcquireSession()`
 - 재사용 가능한 세션을 하나 확보한다.
 
-#### `bool ReleaseSession(SessionIdType sessionId)`
-- 해제 완료된 세션을 unused 목록으로 되돌린다.
+#### `ResolveReleaseRequest`와 `FinalizeRelease`
+- [세션 반환](#4-세션-반환--finalizerelease)에서 정리 전후의 실패 처리를 구분한다.
 
 #### `RUDPSession* GetUsingSession(SessionIdType sessionId)`
 #### `const RUDPSession* GetUsingSession(SessionIdType sessionId) const`
@@ -224,40 +170,15 @@ void HeartbeatCheck(const unsigned long long now) const;
 | 파라미터 | 타입 | 설명 |
 |----------|------|------|
 | `now` | `unsigned long long` | 현재 시각 (밀리초) |
+
 ## 6. 세션 조회
 
-```cpp
-// CONNECTED 또는 RESERVED 세션 접근 (콘텐츠 서버 API)
-RUDPSession* GetUsingSession(SessionIdType sessionId) const
-{
-    if (sessionId >= sessionList.size()) return nullptr;
-    auto* session = sessionList[sessionId];
-    return session->IsUsingSession() ? session : nullptr;
-}
+| 함수 | 허용 상태 | 반환값 |
+|---|---|---|
+| `GetUsingSession(id)` | `RESERVED`, `CONNECTED` | 일반 오버로드는 `RUDPSession*`, const 오버로드는 `const RUDPSession*` |
+| `GetReleasingSession(id)` | `RELEASING`, `RELEASING_BY_ABORT_RESERVED` | `RUDPSession*` |
 
-// 두 해제 상태의 세션 접근 (Session Release Thread 전용)
-RUDPSession* GetReleasingSession(SessionIdType sessionId) const
-{
-    if (sessionId >= sessionList.size()) return nullptr;
-    auto* session = sessionList[sessionId];
-    return session->IsReleasing() ? session : nullptr;
-}
-
-```
-
-**`GetUsingSession` vs `GetReleasingSession` 분리 이유:**
-
-```
-GetUsingSession:
-  IsUsingSession() = RESERVED || CONNECTED
-  → 콘텐츠 서버에서 다른 세션에 패킷 보낼 때 사용
-  → RELEASING은 이미 DoDisconnect됨 → 전송 의미 없음
-
-GetReleasingSession:
-  IsReleasing() = RELEASING || RELEASING_BY_ABORT_RESERVED
-  → Session Release Thread에서 해제할 세션 찾을 때
-  → CONNECTED/RESERVED를 실수로 해제하면 안 됨
-```
+ID가 범위를 벗어나거나 포인터가 없거나 상태가 맞지 않으면 `nullptr`를 반환한다. 단순 조회는 세대를 검증하지 않으므로 해제 스레드는 `ResolveReleaseRequest`를 사용한다.
 
 ---
 
@@ -285,7 +206,7 @@ IncrementConnectedCount():
   → TryConnect() 반환 true 직후
 
 DecrementConnectedCount():
-  → ReleaseSession()이 일반 RELEASING 상태를 반환할 때만 호출
+  → FinalizeRelease()가 RELEASING 상태였던 세션을 풀에 반환한 뒤 호출
   → RELEASING_BY_ABORT_RESERVED는 연결된 적이 없으므로 통계에서 제외
 ```
 
@@ -301,56 +222,15 @@ unsigned short MultiSocketRUDPCore::GetNowSessionCount() const {
 
 ## 8. 종료 순서 — 세 단계 안전 정리
 
-```cpp
-// MultiSocketRUDPCore::StopServer에서의 정리 순서:
-
-// ① 모든 활성 세션을 연결 여부에 맞는 해제 상태로 전환
-CloseAllSessions();
-for (auto* session : sessionList) {
-    if (session->IsReserved()) {
-        session->AbortReservedSession();
-    } else if (session->IsConnected()) {
-        session->DoDisconnect(DISCONNECT_REASON::NORMAL);
-    }
-}
-
-// ② IO/logic/release worker를 유지해 모든 세션 drain 및 pool 반환 대기
-
-// ③ 스레드 종료 (join)
-StopAllThreads();
-
-// ④ 실제 메모리 해제
-ClearAllSessions();
-{
-    unusedSessionIdList.clear();
-    unusedSessionIdSet.clear();
-    connectedUserCount = 0;
-
-    for (auto* session : sessionList) {
-        delete session;   // 콘텐츠 클래스의 소멸자 실행
-    }
-    sessionList.clear();
-}
-```
-
-**순서가 중요한 이유:**
-
-```
-① 먼저 소켓을 닫아야:
-  → IO Worker가 에러 완료를 감지 → 루프 종료 조건 충족
-
-② 스레드 종료 후에:
-  → 세션 포인터를 접근하는 스레드가 없음을 보장
-
-③ 마지막에 메모리 해제:
-  → 스레드가 완전히 종료된 후 → use-after-free 없음
-```
+1. **신규 연결 차단과 종료 요청** — 브로커를 중지한 뒤 `CloseAllSessions`가 예약 세션에는 `sessionAccess.AbortReservedSession(*session)`을, 연결 세션에는 `session->DoDisconnect(DISCONNECT_REASON::NORMAL)`을 호출한다.
+2. **작업 완료 대기** — 모든 세션이 풀에 돌아올 때까지 IO, 수신 로직, 해제 스레드를 유지한다. [풀 반환 실패](#4-세션-반환--finalizerelease)는 강제 재사용으로 복구하지 않는다.
+3. **스레드와 세션 정리** — 작업 스레드 종료 후 `ClearAllSessions`가 미사용 목록과 집합을 비우고 각 세션의 수신 컨텍스트를 `sessionAccess.RecvContextReset`으로 초기화한 뒤 세션을 삭제한다. 배열과 현재 연결 수, 초기화 상태도 초기화한다.
 
 ---
 
 ## 9. 이중 반환 방지 — `unusedSessionIdSet`
 
-목록과 집합은 같은 mutex 아래에서 갱신한다. `AcquireSession()`은 목록 앞에서 ID를 꺼내 집합에서 지우고, `ReleaseSession()`은 집합에 이미 있는 ID를 거부한 뒤 초기화·목록 추가·집합 추가를 수행한다. 실제 호출은 단일 release worker의 수명 계약을 따른다. 상태 검사와 객체 사용 사이까지 mutex 하나로 보호한다고 가정하지 않는다.
+목록과 집합은 같은 mutex 아래에서 갱신한다. `AcquireSession()`은 목록 앞에서 ID를 꺼내 집합에서 지우고, `FinalizeRelease()`는 집합에 이미 있는 ID를 거부한 뒤 초기화·목록 추가·집합 추가를 수행한다. 실제 호출은 단일 release worker의 수명 계약을 따른다. 상태 검사와 객체 사용 사이까지 mutex 하나로 보호한다고 가정하지 않는다.
 
 조회는 비소유 세션 포인터를 반환한다. 서버 종료와 재사용을 막는 별도 수명 보장이 필요하며 `IsUsingSession()` 조회만으로 포인터의 이후 수명이 고정되지 않는다.
 
@@ -358,6 +238,6 @@ ClearAllSessions();
 
 ## 관련 문서
 - [[MultiSocketRUDPCore]] — Initialize 호출과 세션 관리자 연계
-- [[SessionLifecycle]] — AcquireSession/ReleaseSession 호출 시점
+- [[SessionLifecycle]] — AcquireSession/FinalizeRelease 호출 시점
 - [[RUDPSession]] — sessionId 불변식 사용
 - [[ThreadModel]] — HeartbeatThread와 Session Release 흐름

@@ -161,7 +161,7 @@
       * RemoveDevTLSCert.bat
         * `DevServerCert` 라는 이름을 가진 인증서를 제거합니다.
       * CreateDevTLSPfx.bat
-        * 통합 테스트용 self-signed 인증서를 `IntegrationTest/TestCert.pfx`로 생성하고 인증서 저장소의 임시 원본을 제거합니다.
+        * 통합 테스트용 `TestCert.pfx`와 `TestCert.cer`를 `MultiSocketRUDP/IntegrationTest`에 생성합니다. `127.0.0.1`을 SAN에 포함하며 [로컬 신뢰 조건](./Docs/Common/TLSHelper.md#개발테스트-인증서)과 [CI의 임시 등록 절차](./Docs/Testing/CI.md#통합-테스트-인증서)가 다릅니다.
    4. 테스트 실행
       * `BuildCoreTestAndRunUnitTest.bat` : CoreTest를 Debug x64로 빌드하고 실행합니다.
       * `BuildIntegrationTestAndRun.bat` : 필요한 PFX를 생성한 뒤 IntegrationTest를 빌드하고 실행합니다.

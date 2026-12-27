@@ -50,7 +50,10 @@ msbuild ..\MultiSocketRUDP.sln /t:CoreTest /p:Configuration=Debug /p:Platform=x6
 
 ```text
 MultiSocketRUDP/IntegrationTest/TestCert.pfx
+MultiSocketRUDP/IntegrationTest/TestCert.cer
 ```
+
+두 파일은 실행할 때마다 교체된다. SAN에는 DNS 이름 `DevServerCert`와 IP 주소 `127.0.0.1`이 포함된다. 로컬 신뢰 등록은 별도이며 [CI 전용 스크립트](../Testing/CI.md#통합-테스트-인증서)는 새로 등록한 공개 인증서만 정리한다.
 
 PFX password는 batch 파일과 통합 테스트 코드가 공유하는 테스트 전용 고정값이다. 운영 인증서에 이 스크립트나 password를 사용하면 안 된다.
 
