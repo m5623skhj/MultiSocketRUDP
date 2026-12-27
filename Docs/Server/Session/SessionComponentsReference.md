@@ -130,7 +130,7 @@ public:
 **`Initialize()` 호출 시점:**
 
 ```cpp
-// RUDPSessionManager::ReleaseSession() → InitializeSession()
+// RUDPSessionManager::FinalizeRelease(request) → sessionAccess.InitializeSession(session)
 void RUDPSession::InitializeSession() {
     std::scoped_lock lock(sendLifecycleMutex);
     assert(activeSendOperations == 0);
@@ -189,9 +189,9 @@ public:
 
 ```cpp
 // DoRecv / DoSend: 공유 잠금 (동시에 복수 허용)
-std::shared_lock lock(session.GetSocketContext().GetSocketMutex());
-if (socket == INVALID_SOCKET) return false;
-rioFunctionTable.RIOReceiveEx(...);   // 소켓이 열려 있음을 보장
+std::shared_lock lock(sessionAccess.GetSocketMutex(session));
+if (sessionAccess.GetSocket(session) == INVALID_SOCKET) return false;
+// 공유 잠금을 유지한 채 rioManager.RIOReceiveEx 또는 rioManager.RIOSendEx 호출
 
 // RUDPSession::CloseSocket: 호출자 쪽에서 독점 잠금
 std::unique_lock lock(socketContext.GetSocketMutex());
@@ -541,40 +541,12 @@ sessionPacketOrderer
 5. DoRecv() 등록
 ```
 
-**해제 순서 (Disconnect — Session Release Thread 경유):**
+**세션 해제와 예약 취소**
 
-```
-1. BeginIOShutdown()
-   ├─ pendingRecvLogic / 처리 중 사용자 logic이 0일 때 시작
-   ├─ OnDisconnected() 콘텐츠 훅
-   └─ CloseSocket()                  ← RIO buffer는 유지
-2. send I/O, outstandingRecvIo, pendingRecvLogic, activeIOCompletions drain
-3. FinalizeRIOCleanup()              ← drain 뒤 RIO buffer deregister
-4. rioContext.GetSendContext()
-   .ForEachAndClearSendPacketInfoMap()  ← SendPacketInfo 정리
-5. OnReleased() 콘텐츠 훅
-6. DisconnectSession(id)
-   ├─ RUDPSessionManager::ReleaseSession(id)
-   ├─ InitializeSession()
-   ├─ cryptoContext.Initialize()        ← 키 핸들 파괴
-   ├─ clientAddr/clientSockAddrInet/sessionReservedTime 초기화
-   ├─ ioShutdownStarted = false (sendLifecycleMutex 보호)
-   ├─ flowManager.Initialize(maxHoldingQueueSize)
-   ├─ rioContext.GetSendContext().Reset()
-   └─ sessionPacketOrderer.Initialize(maxHoldingQueueSize)
-7. InitializeSession() 내부에서 stateMachine.SetDisconnected()
-8. unusedSessionIdList.push_back(id)
-```
-
-**해제 순서 (AbortReservedSession — 공통 release queue 사용):**
-
-```
-1. sendLifecycleMutex 안에서 RESERVED → RELEASING_BY_ABORT_RESERVED 전이 및 종료 사유 설정
-2. release target queue에 session id 등록
-3. Session Release Thread가 송신 작업과 recv logic quiescence 확인 후 socket close-only와 RIO drain 수행
-4. FinalizeRIOCleanup() 뒤 DisconnectSession(id)
-5. RUDPSessionManager::ReleaseSession(id)에서 InitializeSession() / stateMachine.SetDisconnected()
-```
+1. 일반 종료는 `RELEASING`, 예약 취소는 `RELEASING_BY_ABORT_RESERVED`로 전이한다. 세션은 `SessionCoreAccess::PushToDisconnectTargetSession`을 통해 ID와 세대를 큐에 넣는다.
+2. Core 해제 스레드는 `ResolveReleaseRequest`로 세대를 검증한 뒤 `TryFinalizeDisconnect`를 호출한다. 활성 송신 작업과 대기 중인 수신 로직이 없어야 `BeginIOShutdown`이 소켓을 닫는다. 일반 종료에서만 소켓을 닫기 전에 `OnDisconnected`를 호출한다.
+3. 송수신 I/O와 완료 처리가 남아 있으면 Core가 요청을 다시 큐에 넣는다. 완료 후 `FinalizeRIOCleanup`으로 RIO 등록을 해제하고 송신 맵에서 재전송 제외 표시와 참조 반환을 수행한다.
+4. 일반 종료에서만 `OnReleased`를 호출한다. 이어서 Core가 `FinalizeRelease(request)`로 상태와 세대를 재검증한 뒤 세션을 초기화하고 풀에 반환한다. [풀 반환 결과별 처리](../RUDPSessionManager.md#4-세션-반환--finalizerelease)를 참고한다.
 
 ---
 

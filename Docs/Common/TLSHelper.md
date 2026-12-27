@@ -93,7 +93,15 @@ bool TLSHelperServer::Handshake(SOCKET socket, const std::stop_token& stopToken)
 std::vector<char> TakePendingHandshakeData();
 ```
 
-서버 수신 대기는 하나의 5초 기준 제한, 클라이언트는 6초 기준 제한과 시작 취소를 관찰한다. 준비 상태는 100ms 단위로 확인한다. 이 시간은 각 수신 대기의 기준이며 DNS·TCP·TLS 전체가 하나의 6초 안에 끝난다는 뜻은 아니다. 소켓 송신 제한은 호출자가 설정하며 브로커와 C++ SessionGetter가 각각 적용한다.
+서버와 C++ 클라이언트는 각각 하나의 마감 시각을 여러 단계에서 공유한다. 각 단계가 시작될 때 전체 제한 시간이 새로 주어지지 않는다.
+
+| 경로 | 시간 기준 | 적용 범위 |
+|---|---|---|
+| 서버 브로커 | TCP 수락 후 12초 | 워커 큐 대기, 인증서 초기화, 핸드셰이크, 버전 수신, 세션 응답 송신 |
+| C++ 클라이언트 | TCP 연결 후 15초 | 핸드셰이크, 버전 송신, 세션 응답 수신 |
+| C++ DNS와 TCP 연결 | 각각 6초 | TLS 협상 전 별도 제한과 시작 취소 확인 |
+
+`SetConnectionDeadline`은 연결별 시각을 저장한다. `ApplyRemainingTimeout`은 소켓 작업에 남은 시간을 적용한다. 처리 중인 모든 작업을 마감 순간에 강제로 중단한다는 보장은 없다.
 
 성공한 핸드셰이크와 첫 애플리케이션 레코드가 같은 TCP 수신에 들어올 수 있다. 양쪽 helper는 `SECBUFFER_EXTRA`를 `pendingHandshakeData`에 보존한다. 연결 스레드는 `TakePendingHandshakeData()`로 한 번 이동해 버전 또는 세션 정보 수신기에 전달하고, 새 `recv()`보다 먼저 처리한다. 일부 레코드만 남았으면 다음 수신으로 완성한다. 새 핸드셰이크는 이전 잔여 데이터를 비운다.
 
@@ -140,7 +148,7 @@ const ProtocolVersionReceiveResult& GetProtocolVersionResult() const;
 SECURITY_STATUS GetLastStatus() const;
 ```
 
-버전 요청은 TLS로 보호한 정확히 4바이트 big-endian 값이다. 현재 버전은 `2`다. 서버는 5초 기준 제한과 중지 요청을 확인하며 추가 평문·불완전 버전·값 불일치를 실패 처리한다. 세션 예약은 검증 성공 후에 수행한다. 응답 안의 4바이트 버전은 `NetBuffer`의 little-endian 형식이다.
+버전 요청은 TLS로 보호한 정확히 4바이트 big-endian 값이다. 현재 버전은 `2`다. 서버는 수락 시각 기준의 공통 마감과 중지 요청을 확인하며 추가 평문·불완전 버전·값 불일치를 실패 처리한다. 세션 예약은 검증 성공 후에 수행한다. 응답 안의 4바이트 버전은 `NetBuffer`의 little-endian 형식이다.
 
 `ProtocolVersionReceiveResult`는 `reason`, 선택적 `receivedVersion`, `plainBytes`, `socketError`를 보관한다. 브로커 거절 로그에는 `expected_version`, `received_version` 또는 `unavailable`, `plain_bytes`, `socket_error`도 포함된다.
 
@@ -156,11 +164,12 @@ SECURITY_STATUS GetLastStatus() const;
 
 ## 개발·테스트 인증서
 
-`CreateDevTLSCert.bat`는 `CurrentUser\My`에 DNS 이름 `DevServerCert`인 자체 서명 인증서를 만든다. `CreateDevTLSPfx.bat`도 같은 이름의 인증서를 PFX로 내보낸 뒤 저장소 원본을 지운다. 두 스크립트 모두 클라이언트의 신뢰 루트나 `localhost`·`127.0.0.1` SAN을 자동으로 준비하지 않는다.
+| 도구 | 생성 결과 | 로컬 신뢰 설정 |
+|---|---|---|
+| `CreateDevTLSCert.bat` | 현재 사용자 개인 저장소에 DNS 이름 `DevServerCert`인 자체 서명 인증서를 만든다. | 자동으로 신뢰 루트에 등록하지 않는다. |
+| `CreateDevTLSPfx.bat` | `DevServerCert`와 IP 주소 `127.0.0.1`을 SAN에 포함한 `TestCert.pfx`와 `TestCert.cer`를 내보낸 뒤 개인 저장소의 임시 원본을 제거한다. | 루프백 IP는 이름 검사에 사용할 수 있지만 신뢰 체인은 별도로 필요하다. `localhost`는 SAN에 없다. |
 
-> 현재 C++ 클라이언트로 루프백 접속하려면 Windows에서 신뢰되고 접속 DNS/IP와 SAN이 일치하는 인증서가 필요하다. 기존 스크립트 실행만으로 C++ 샘플·통합 테스트 연결 성공을 보장할 수 없다. 해당 테스트 환경의 신뢰·이름 구성을 별도로 준비해야 한다.
-
-인증서 삭제·신뢰 저장소 변경·운영 PFX 교체는 문서 점검 과정에서 실행하지 않는다. 실제 인증서 준비 절차는 배포 환경의 신뢰 정책에 맞춘다.
+통합 테스트용 배치는 기존 두 파일을 교체한다. PFX에는 개인 키가 포함되고 CER에는 공개 인증서만 들어간다. 두 파일 모두 버전 관리 대상에서 제외한다. [CI 인증서 처리](../Testing/CI.md#통합-테스트-인증서)는 로컬 실행과 구분한다.
 
 ## 관련 문서
 

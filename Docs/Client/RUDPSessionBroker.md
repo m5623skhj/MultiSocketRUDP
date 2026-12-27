@@ -43,7 +43,7 @@ TLS 핸드셰이크 직후 클라이언트는 프로토콜 버전 `2`를 4바이
 
 ## C++ 클라이언트 흐름
 
-`RUDPClientCore`는 대략 아래 순서로 동작한다.
+`RUDPClientCore`는 DNS와 TCP 연결에 각각 6초를 적용한다. TCP 연결 후에는 TLS 협상부터 응답 수신까지 15초를 공유한다. [서버 브로커](../Server/RUDPSessionBroker.md)는 TCP 수락부터 12초를 적용하므로 클라이언트보다 먼저 연결을 닫을 수 있다.
 
 1. SessionBroker 옵션 로드
 2. `SetServerName()`과 `TLSHelperClient::Initialize()`

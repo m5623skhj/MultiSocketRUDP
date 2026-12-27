@@ -19,6 +19,14 @@ msbuild .\MultiSocketRUDP\MultiSocketRUDP.sln /t:CoreTest /p:Configuration=Debug
 .\MultiSocketRUDP\x64\Debug\CoreTest.exe --gtest_filter=RUDPSessionManagerTest.*
 ```
 
+### 접근 권한 컴파일 검사
+
+x64로 CoreTest를 빌드하면 [CoreAccessRoles.check.cpp](../../MultiSocketRUDP/CoreTest/CoreAccessRoles.check.cpp)와 [MockSessionAccess.h](../../MultiSocketRUDP/CoreTest/MockSessionAccess.h)를 각각 `/Zs /TP`로 구문 검사한다. 이 검사는 실행 파일에 링크되지 않으며 GoogleTest 개수에도 포함되지 않는다.
+
+- 호출자 안에서 `requires`를 평가해 역할별 Core와 세션 접근을 확인한다. `IsOwnedByCore`와 `BeginIOCompletion`·`CompleteIOCompletion`은 개별 함수의 공개 여부도 검사한다.
+- `OnUnreliablePacket` 직접 호출과 변경 가능한 주소 참조 노출을 차단하고 `GetSocketAddressInet()`의 반환형이 `SOCKADDR_INET` 값인지 검사한다.
+- Mock 헤더를 단독으로 컴파일해 누락된 직접 의존성을 확인한다. Mock의 키 저장소와 복사 크기는 `SESSION_KEY_SIZE`를 따른다.
+
 ### 테스트 작성 기준
 
 - public 결과뿐 아니라 상태 전이와 실패 후 정리 상태를 검증한다.

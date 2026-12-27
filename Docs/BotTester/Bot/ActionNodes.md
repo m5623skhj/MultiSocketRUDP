@@ -51,7 +51,7 @@
 - `ConditionalAndLoopNodes.cs`: 조건 분기와 루프 구조 노드들
 - `FlowControlNodes.cs`: 검증과 재시도 노드
 - `VariableNodes.cs`: 변수 설정/조회와 패킷 수신 대기 노드
-- `PacketParserNode.cs`, `RandomChoiceNode.cs`: 패킷 파서와 가중치 선택 노드
+- [ParseNode.cs](../../../MultiSocketRUDPBotTester/MultiSocketRUDPBotTester/Bot/ParseNode.cs)의 `PacketParserNode`와 `RandomChoiceNode.cs`: 패킷 파서와 가중치 선택 노드
 
 ---
 

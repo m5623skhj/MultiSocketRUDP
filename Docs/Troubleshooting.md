@@ -29,6 +29,11 @@
 
 ## TLS 핸드셰이크 실패
 
+서버는 수락부터 응답 전송까지 12초를 공유한다. C++ 클라이언트는 TCP 연결 후 15초를 적용한다. 서버 로그의 `process`와 `connection`으로 같은 연결을 묶고 큐 대기, 인증서 초기화, TLS, 프로토콜 버전, 예약과 응답 송신 중 실패한 단계를 확인한다. [협상 기한과 진단](Common/TLSHelper.md#핸드셰이크와-잔여-데이터)을 참고한다.
+
+진단을 더 자세히 남길 때는 C++ 클라이언트에서 `ACTIONRPG_BOT_WAN_TCP_TRACE=1`을 사용한다. 서버의 `ACTIONRPG_ROOM_BROKER_TRACE_PEER_IPV4`에는 추적할 클라이언트의 IPv4 주소를 지정한다. 클라이언트와 서버의 연결 ID는 독립적이다.
+
+
 - 인증서 저장소/subject가 실제 설정과 맞는지 확인
 - 현재 TLS 문서는 `TLSHelperServer(ServerCertificateConfig)` 기준으로 읽어야 한다
 - 현재 C++ 클라이언트는 Windows 신뢰 체인·만료·서버 인증 용도·요청 DNS/IP 이름을 검사한다. 자체 서명 `DevServerCert` 생성만으로 루프백 이름과 신뢰가 준비되지는 않는다.

@@ -2,7 +2,7 @@
 
 > 서버가 안전하게 계속 실행될 수 없는 오류의 발생 지점, 상위 레이어 통지 계약, 프로세스 재시작 요청 절차를 정리한다.
 
-이 문서가 다루는 오류는 개별 세션 종료로 격리할 수 없는 worker·event·RIO completion queue 수준의 오류다. 코어는 프로세스를 직접 재시작하지 않는다. 코어가 최초 치명 오류를 저장하고 상위 레이어 callback을 호출하면, 상위 레이어가 제어 스레드 또는 외부 프로세스 관리자에 재시작을 요청한다.
+이 문서가 다루는 오류는 개별 세션 종료로 격리할 수 없는 작업 스레드, 이벤트, RIO 완료 큐, 세션 풀의 오류다. 코어는 프로세스를 직접 재시작하지 않는다. 코어가 최초 치명 오류를 저장하고 상위 레이어 callback을 호출하면, 상위 레이어가 제어 스레드 또는 외부 프로세스 관리자에 재시작을 요청한다.
 
 ---
 
@@ -40,7 +40,8 @@
 |---|---|---|---|---:|
 | `RIO_COMPLETION_QUEUE_CORRUPT` | `RunIOWorkerThread()` | `RIODequeueCompletion()`이 `RIO_CORRUPT_CQ` 반환 | 해당 CQ의 완료 결과를 신뢰할 수 없어 IO Worker가 종료된다. 담당 세션의 receive/send drain이 완료되지 않을 수 있다. | `0` |
 | `RECV_LOGIC_WAIT_FAILED` | `RunRecvLogicWorkerThread()` | `WaitForMultipleObjects()`가 `WAIT_FAILED` 반환 | 해당 RecvLogic Worker가 종료된다. 이미 queue에 들어간 packet과 `pendingRecvLogic`이 남을 수 있다. | `GetLastError()` |
-| `RECV_LOGIC_EVENT_SIGNAL_FAILED` | `EnqueueContextResult()` | recv 완료 context enqueue 후 `SetEvent()` 실패 | queue에는 데이터가 있지만 worker wake-up을 보장할 수 없다. packet 처리와 session drain이 멈출 수 있다. | `GetLastError()` |
+| `RECV_LOGIC_EVENT_SIGNAL_FAILED` | `SignalRecvLogicThread()` | recv 완료 context enqueue 후 `SetEvent()` 실패 | queue에는 데이터가 있지만 worker wake-up을 보장할 수 없다. packet 처리와 session drain이 멈출 수 있다. | `GetLastError()` |
+| `SESSION_POOL_RELEASE_FAILED` | `TryFinalizeSessionRelease()` | 세션 ID·상태가 유효하지 않거나 정리 후 풀 반환 검사가 실패함 | 신규 세션 획득이 차단되며 풀 반환 대기가 끝나지 않을 수 있다. | `0` |
 
 ### `RIO_COMPLETION_QUEUE_CORRUPT`
 
@@ -79,6 +80,14 @@ IO Worker가 수신 완료 데이터를 logic queue에 넣은 뒤 AutoResetEvent
 
 ---
 
+### `SESSION_POOL_RELEASE_FAILED`
+
+해제 스레드는 작업 정리 전과 후에 같은 요청의 ID와 세대를 확인한다. 정리 전의 `STALE_REQUEST`와 `ALREADY_RELEASED`는 안전하게 무시한다. 아직 처리 중인 I/O가 있으면 같은 요청을 다시 큐에 넣는다. 두 경우 모두 풀 반환 실패로 보고하지 않는다.
+
+정리 전 ID·상태 오류와 정리 후 `FinalizeRelease` 실패는 신규 획득을 차단한다. Core는 오류가 발생한 세션의 ID와 반환 결과를 보고한다. 세대는 오류 로그에서 확인할 수 있다. [세션 풀의 결과별 처리](RUDPSessionManager.md#4-세션-반환--finalizerelease)를 참고한다.
+
+---
+
 ## 오류 전달 데이터와 API
 
 ### 오류 코드
@@ -89,6 +98,7 @@ enum class SERVER_FATAL_ERROR_CODE : unsigned char
     RIO_COMPLETION_QUEUE_CORRUPT,
     RECV_LOGIC_WAIT_FAILED,
     RECV_LOGIC_EVENT_SIGNAL_FAILED,
+    SESSION_POOL_RELEASE_FAILED,
 };
 ```
 
@@ -100,14 +110,18 @@ struct ServerFatalError
     SERVER_FATAL_ERROR_CODE code{};
     ThreadIdType threadId{};
     unsigned long nativeErrorCode{};
+    SessionIdType sessionId{ INVALID_SESSION_ID };
+    SESSION_RELEASE_RESULT releaseResult{ SESSION_RELEASE_RESULT::SUCCESS };
 };
 ```
 
 | 필드 | 설명 |
 |---|---|
 | `code` | 상위 레이어가 운영 정책을 선택할 때 사용하는 치명 오류 분류 |
-| `threadId` | 문제가 발생한 IO 또는 RecvLogic worker index |
-| `nativeErrorCode` | Windows API가 제공한 오류 코드. 별도 native code가 없는 CQ 손상은 `0` |
+| `threadId` | IO 또는 RecvLogic 워커 인덱스. 세션 풀 반환 실패에서는 `0` |
+| `nativeErrorCode` | Windows API가 제공한 오류 코드. CQ 손상과 풀 반환 실패는 `0` |
+| `sessionId` | 풀 반환에 실패한 요청의 세션 ID. 그 외에는 `INVALID_SESSION_ID` |
+| `releaseResult` | 풀 반환 실패의 원인. 그 외에는 `SESSION_RELEASE_RESULT::SUCCESS` |
 
 ### `SetFatalErrorHandler`
 
@@ -135,7 +149,7 @@ handler와 저장 오류에 대한 접근은 `fatalErrorLock`으로 직렬화된
 ## 내부 전달 흐름
 
 ```text
-RIO 또는 Windows event 오류 발생
+RIO 완료 큐, Windows 이벤트 또는 세션 풀 반환 오류 발생
   → 오류 발생 지점에서 상세 로그 기록
   → ReportFatalError(error)
       → fatalErrorLock 획득
@@ -254,7 +268,7 @@ void ServerController::OnRestartRequested(const ServerFatalError& error)
 | 잘못된 packet, 복호화 실패, sequence 오류 | packet 거부 또는 session 오류 처리 | 일반적으로 아니요 |
 | `StartServer()` 초기화 실패 | `false` 반환과 오류 로그 | 시작 정책에 따라 재시도 가능 |
 
-치명 오류 callback은 개별 client나 session 문제가 아니라 공유 worker pipeline을 더 이상 신뢰할 수 없을 때 사용한다.
+공유 작업 경로나 세션 풀의 일관성을 보장할 수 없을 때 치명 오류 콜백을 사용한다.
 
 ---
 
