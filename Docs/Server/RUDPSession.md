@@ -52,7 +52,7 @@ bool SendUnreliablePacket(IPacket& packet);
 
 | 반환값 | 조건 |
 |--------|------|
-| `true` | 로컬 송신 경로에 수용됨. 원격 전달을 뜻하지 않음 |
+| `true` | 로컬 송신 경로에 수용됨 (가장 오래된 미송신 패킷 교체 포함). 원격 전달을 뜻하지 않음 |
 | `false` | 미연결·종료, 직렬화·암호화 실패, 크기 초과 또는 신뢰성 pending 큐 등록 실패 |
 
 `SendUnreliablePacket()`은 별도의 64비트 시퀀스와 `UNRELIABLE_SEND_TYPE`을 사용한다. ACK, CWND, 수신 재정렬, 재전송은 적용하지 않는다. 큐가 가득 찬 경우 가장 오래된 미송신 항목을 교체하므로 `true`는 원격 수신이 아니라 로컬 큐가 요청을 수락했다는 의미다.
@@ -143,13 +143,14 @@ bool SendUnreliablePacket(IPacket& packet);
 |----------|------|------|
 | `packet` | `IPacket&` | 전송할 패킷 객체 |
 
+### `SendUnreliablePacket` 반환값
+
 | 반환값 | 조건 |
 |--------|------|
-| `true` | 로컬 송신 경로 수용. 원격 전달 성공을 뜻하지 않음 |
+| `true` | 로컬 송신 경로 수용 (가장 오래된 미전송 패킷을 대체하는 경우 포함) |
 | `false` | 세션이 연결되지 않았거나 전송 실패 |
 
 신뢰성 없는 전송은 위치·조준·센서 값처럼 오래된 값보다 최신 값이 중요한 데이터에만 사용한다. 로그인·인벤토리처럼 유실을 허용하지 않는 데이터에는 `SendPacket()`과 애플리케이션의 응답·중복 처리 정책을 함께 사용한다. 재전송 한도나 연결 종료가 있으므로 무조건 도착하거나 정확히 한 번 실행된다는 보장은 아니다.
-
 ## 최소 예시
 
 ```cpp
@@ -279,6 +280,34 @@ SessionSendContext::UnreliableQueueStats GetUnreliableQueueStats();
 ```
 
 `queued`는 미송신 reserved 항목을 포함한 대기 수, `capacity`는 설정 용량, `dropped`는 세션의 로컬 교체 누계다. 반환값은 큐 mutex 아래에서 얻은 값 복사본이며 네트워크 유실률을 나타내지 않는다. 반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
+
+
+---
+
+### `OnUnreliablePacket`
+
+```cpp
+[[nodiscard]]
+virtual bool OnUnreliablePacket(RUDPSession& session, NetBuffer& recvPacket) = 0;
+```
+
+신뢰할 수 없는(Unreliable) 패킷을 수신했을 때 호출되는 핸들러 함수이다. 해당 패킷의 처리를 시작한다.
+
+| 파라미터 | 타입 | 설명 |
+|----------|------|------|
+| `session` | `RUDPSession&` | 패킷을 수신한 세션 |
+| `recvPacket` | `NetBuffer&` | 수신된 패킷 데이터 |
+
+| 반환값 | 조건 |
+|--------|------|
+| `true` | 패킷 처리가 성공적으로 완료됨 |
+| `false` | 패킷 처리 실패 또는 내부 오류 발생 |
+
+> 반환값을 무시하면 컴파일 경고가 발생한다. 호출 측에서 반드시 검사해야 한다.
+
+#### 주의사항
+- `private`으로 선언되어 있으므로, 상속받은 구현체 내부 혹은 프렌드 클래스에서만 호출 가능하다.
+- `virtual` 함수이므로 구체적인 처리 로직은 파생 클래스에서 정의해야 한다.
 
 ## 관련 문서
 
